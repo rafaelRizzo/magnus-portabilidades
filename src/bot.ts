@@ -17,6 +17,8 @@ import {
 } from "discord.js"
 import type { InviteBuffer, InviteEvent } from "./buffer"
 import {
+    describeActivated,
+    describeActivationPreview,
     describeAmbiguous,
     describeCredentials,
     describeFooter,
@@ -39,7 +41,7 @@ const WAIT_MS = 120_000
 const MAX_ACCOUNTS = 3
 const CONFIRM_MS = 60_000
 // Comandos que este bot registra: qualquer um deles em outro servidor ou no escopo global é lixo e sai na subida
-const COMMAND_NAMES = new Set(["numero", "inativar"])
+const COMMAND_NAMES = new Set(["numero", "inativar", "ativar"])
 // Aceita também os ids antigos (user, pass) de mensagens já postadas: todos devolvem os dados juntos
 const LOGIN_ID = /^login:(?:user|pass|data):(\d+):(\d+)$/
 
@@ -174,6 +176,31 @@ export const startBot = async (config: BotConfig, buffer: InviteBuffer) => {
                                   },
                               ],
                           },
+                          {
+                              name: "ativar",
+                              description:
+                                  "Ativa um DID inativo no Magnus (um por vez)",
+                              options: [
+                                  {
+                                      name: "numero",
+                                      description:
+                                          "Só dígitos, ex: 551133334444",
+                                      type: ApplicationCommandOptionType.String as const,
+                                      required: true,
+                                      min_length: 10,
+                                      max_length: 14,
+                                  },
+                                  {
+                                      name: "motivo",
+                                      description:
+                                          "Quem pediu e por quê (fica no canal e no log)",
+                                      type: ApplicationCommandOptionType.String as const,
+                                      required: true,
+                                      min_length: 3,
+                                      max_length: 200,
+                                  },
+                              ],
+                          },
                       ]
                     : []),
             ],
@@ -259,6 +286,85 @@ export const startBot = async (config: BotConfig, buffer: InviteBuffer) => {
         )
     }
 
+    // Número e motivo validados; responde só a quem pediu e devolve null se algo for inválido
+    const readRequest = async (interaction: ChatInputCommandInteraction) => {
+        const input = parseDidInput(
+            interaction.options.getString("numero", true),
+        )
+        if (!input) {
+            await interaction.reply({
+                content:
+                    "Número inválido. Use só dígitos, de 10 a 14, ex: 551133334444.",
+                flags: MessageFlags.Ephemeral,
+            })
+            return null
+        }
+        const reason = cleanReason(
+            interaction.options.getString("motivo", true),
+        )
+        if (!reason) {
+            await interaction.reply({
+                content: "Motivo inválido. Use de 3 a 200 caracteres.",
+                flags: MessageFlags.Ephemeral,
+            })
+            return null
+        }
+        return { input, reason }
+    }
+
+    // Confirmação por botão, só de quem pediu. Devolve o clique de confirmar, ou null (expirou ou cancelou, já respondido)
+    const confirm = async (
+        interaction: ChatInputCommandInteraction,
+        view: {
+            title: string
+            body: string
+            action: string
+            style: ButtonStyle
+        },
+    ) => {
+        const message = await interaction.editReply({
+            components: [
+                new ContainerBuilder()
+                    .setAccentColor(0xff6900)
+                    .addTextDisplayComponents(text(`## ${view.title}`))
+                    .addSeparatorComponents(new SeparatorBuilder())
+                    .addTextDisplayComponents(text(view.body))
+                    .addActionRowComponents(
+                        new ActionRowBuilder<ButtonBuilder>().addComponents(
+                            new ButtonBuilder()
+                                .setCustomId("confirm:ok")
+                                .setLabel(view.action)
+                                .setStyle(view.style),
+                            new ButtonBuilder()
+                                .setCustomId("confirm:no")
+                                .setLabel("Cancelar")
+                                .setStyle(ButtonStyle.Secondary),
+                        ),
+                    ),
+            ],
+            flags: MessageFlags.IsComponentsV2,
+        })
+        const click = await message
+            .awaitMessageComponent({
+                componentType: ComponentType.Button,
+                filter: (i) => i.user.id === interaction.user.id,
+                time: CONFIRM_MS,
+            })
+            .catch(() => null)
+        if (!click) {
+            await interaction.editReply(
+                status("Confirmação expirou. Nada foi alterado."),
+            )
+            return null
+        }
+        if (click.customId !== "confirm:ok") {
+            await click.update(status("Cancelado. Nada foi alterado."))
+            return null
+        }
+        await click.deferUpdate()
+        return click
+    }
+
     // Um DID por vez, só dígitos, confirmação por botão de quem pediu. A transação confere o DID de novo antes de escrever.
     const handleInativar = async (interaction: ChatInputCommandInteraction) => {
         const denied = refusal(interaction)
@@ -270,28 +376,9 @@ export const startBot = async (config: BotConfig, buffer: InviteBuffer) => {
             return
         }
 
-        const input = parseDidInput(
-            interaction.options.getString("numero", true),
-        )
-        if (!input) {
-            await interaction.reply({
-                content:
-                    "Número inválido. Use só dígitos, de 10 a 14, ex: 551133334444.",
-                flags: MessageFlags.Ephemeral,
-            })
-            return
-        }
-
-        const reason = cleanReason(
-            interaction.options.getString("motivo", true),
-        )
-        if (!reason) {
-            await interaction.reply({
-                content: "Motivo inválido. Use de 3 a 200 caracteres.",
-                flags: MessageFlags.Ephemeral,
-            })
-            return
-        }
+        const request = await readRequest(interaction)
+        if (!request) return
+        const { input, reason } = request
 
         await interaction.deferReply()
         const preview = await config.inactivator.preview(
@@ -318,51 +405,14 @@ export const startBot = async (config: BotConfig, buffer: InviteBuffer) => {
             return
         }
 
-        const message = await interaction.editReply({
-            components: [
-                new ContainerBuilder()
-                    .setAccentColor(0xff6900)
-                    .addTextDisplayComponents(
-                        text(`## Inativar DID ${target.did}?`),
-                    )
-                    .addSeparatorComponents(new SeparatorBuilder())
-                    .addTextDisplayComponents(
-                        text(describeInactivationPreview(target, reason)),
-                    )
-                    .addActionRowComponents(
-                        new ActionRowBuilder<ButtonBuilder>().addComponents(
-                            new ButtonBuilder()
-                                .setCustomId("inativar:ok")
-                                .setLabel("Inativar")
-                                .setStyle(ButtonStyle.Danger),
-                            new ButtonBuilder()
-                                .setCustomId("inativar:no")
-                                .setLabel("Cancelar")
-                                .setStyle(ButtonStyle.Secondary),
-                        ),
-                    ),
-            ],
-            flags: MessageFlags.IsComponentsV2,
+        const click = await confirm(interaction, {
+            title: `Inativar DID ${target.did}?`,
+            body: describeInactivationPreview(target, reason),
+            action: "Inativar",
+            style: ButtonStyle.Danger,
         })
-        const click = await message
-            .awaitMessageComponent({
-                componentType: ComponentType.Button,
-                filter: (i) => i.user.id === interaction.user.id,
-                time: CONFIRM_MS,
-            })
-            .catch(() => null)
-        if (!click) {
-            await interaction.editReply(
-                status("Confirmação expirou. Nada foi alterado."),
-            )
-            return
-        }
-        if (click.customId !== "inativar:ok") {
-            await click.update(status("Cancelado. Nada foi alterado."))
-            return
-        }
+        if (!click) return
 
-        await click.deferUpdate()
         const actor = `${interaction.user.username} (${interaction.user.id})`
         // Só o run() entra no catch: depois do COMMIT uma falha do Discord não pode virar "erro ao inativar"
         const done = await config.inactivator
@@ -427,6 +477,112 @@ export const startBot = async (config: BotConfig, buffer: InviteBuffer) => {
             )
     }
 
+    // Mesmo rito do /inativar, mas só liga o flag activated: dono, reserva e destinos não mudam
+    const handleAtivar = async (interaction: ChatInputCommandInteraction) => {
+        const denied = refusal(interaction)
+        if (denied || !config.inactivator) {
+            await interaction.reply({
+                content: denied ?? "Comando indisponível.",
+                flags: MessageFlags.Ephemeral,
+            })
+            return
+        }
+        const request = await readRequest(interaction)
+        if (!request) return
+        const { input, reason } = request
+
+        await interaction.deferReply()
+        const preview = await config.inactivator.preview(
+            input.key,
+            input.digits,
+        )
+        if (preview.kind === "none") {
+            await interaction.editReply(
+                status(`Nenhum DID cadastrado para **${input.key}**.`),
+            )
+            return
+        }
+        if (preview.kind === "many") {
+            await interaction.editReply(status(describeAmbiguous(preview.dids)))
+            return
+        }
+        const { target } = preview
+        if (target.activated) {
+            await interaction.editReply(
+                status(
+                    `DID **${target.did}** já está ativo. Nada foi alterado.`,
+                ),
+            )
+            return
+        }
+
+        const click = await confirm(interaction, {
+            title: `Ativar DID ${target.did}?`,
+            body: describeActivationPreview(target, reason),
+            action: "Ativar",
+            style: ButtonStyle.Success,
+        })
+        if (!click) return
+
+        const actor = `${interaction.user.username} (${interaction.user.id})`
+        const done = await config.inactivator
+            .activate(target, actor, reason)
+            .catch(async (error: unknown) => {
+                if (!(error instanceof InactivationError)) {
+                    console.error("Falha ao ativar:", error)
+                }
+                await click.editReply(
+                    status(
+                        error instanceof InactivationError
+                            ? error.message
+                            : "Erro ao ativar, veja o log do serviço. A transação é desfeita se falhar.",
+                    ),
+                )
+                return null
+            })
+        if (!done) return
+
+        console.log(
+            JSON.stringify({
+                event: "did_ativado",
+                actor,
+                reason,
+                did: done.did,
+                id: done.id,
+                owner: done.owner,
+                reserved: done.reserved,
+            }),
+        )
+        await click
+            .editReply({
+                components: [
+                    new ContainerBuilder()
+                        .setAccentColor(0x00bc7d)
+                        .addTextDisplayComponents(
+                            text(`## DID ${done.did} ativado`),
+                        )
+                        .addSeparatorComponents(new SeparatorBuilder())
+                        .addTextDisplayComponents(
+                            text(
+                                describeActivated(
+                                    done,
+                                    interaction.user.id,
+                                    Date.now(),
+                                    reason,
+                                ),
+                            ),
+                        ),
+                ],
+                flags: MessageFlags.IsComponentsV2,
+            })
+            .catch((error) =>
+                console.error(
+                    `DID ${done.did} ativado, mas a resposta no Discord falhou:`,
+                    error,
+                ),
+            )
+    }
+
     // O segredo não viaja no custom_id (visível ao cliente): relê do Magnus e responde só a quem clicou
     const handleLogin = async (interaction: ButtonInteraction) => {
         const denied = refusal(interaction)
@@ -462,6 +618,8 @@ export const startBot = async (config: BotConfig, buffer: InviteBuffer) => {
             if (interaction.isChatInputCommand()) {
                 if (interaction.commandName === "inativar")
                     await handleInativar(interaction)
+                else if (interaction.commandName === "ativar")
+                    await handleAtivar(interaction)
                 else await handleNumero(interaction)
             } else if (interaction.isButton()) await handleLogin(interaction)
         } catch (error) {

@@ -49,8 +49,12 @@ Tirar o dono de um DID, encerrando o uso dele e apagando seus destinos, de modo 
 _Avoid_: desvincular, soltar
 
 **Inativar**:
-Liberar um DID e desativá-lo. Só vai nesse sentido: a ferramenta nunca ativa nem reserva um DID, e quem reativa é a equipe pelo Magnus.
+Liberar um DID e desativá-lo. Nunca reserva um DID.
 _Avoid_: desativar, cancelar, deletar
+
+**Ativar**:
+Ligar o flag ativo de um DID inativo. Não reserva, não devolve dono nem destinos: vincular de novo é a equipe pelo Magnus.
+_Avoid_: reativar, restaurar
 
 **Destino**:
 Para onde o Magnus encaminha as ligações de um DID cadastrado.
