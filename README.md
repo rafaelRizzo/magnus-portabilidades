@@ -66,7 +66,7 @@ flowchart LR
 3. O número é comparado por **55 + DDD + últimos 8 dígitos**. Qualquer formato de entrada vale (com ou sem `55`, `+`, `0` inicial e 9º dígito) e a forma comparada sempre sai com `55`.
 4. Os INVITEs ficam num **buffer em memória** por 30 minutos. Sem banco e sem Redis.
 5. `/numero` olha o buffer. Se não achar nada, **espera até 2 minutos** por uma ligação nova e edita a mesma mensagem.
-6. Com `MAGNUS_DB_URL`, a resposta ganha **cliente**, **dist** (`pkg_user.dist`), **status** do cliente (`pkg_user.active`) e **destino** lidos do MySQL do Magnus (a consulta só lê; só o `/inativar` escreve, veja abaixo).
+6. Com `MAGNUS_DB_URL`, a resposta ganha **cliente**, **dist** (`pkg_user.dist`), **status** do cliente (`pkg_user.active`) e **destino** lidos do MySQL do Magnus (a consulta só lê; só o `/inativar` e o `/ativar` escrevem, veja abaixo).
 
 ### Login da conta SIP
 
@@ -109,11 +109,20 @@ Travas:
 - Só dígitos, de 10 a 14. `%`, `_`, `*`, `+`, espaço e hífen são recusados, nada é limpo.
 - **Um DID por vez.** Se mais de um casar com o número (a chave perde o 9º dígito), nada muda e o bot lista os candidatos: digite o número exatamente como está no Magnus.
 - Age pelo `id` do DID, conferido de novo sob `FOR UPDATE` antes de escrever. Se o dono ou o número mudou entre o pedido e o clique, recusa.
-- Nunca ativa nem reserva, e não existe `/reativar`: reativar continua sendo pela tela do Magnus.
+- O `/inativar` nunca ativa nem reserva. Para ativar de novo existe o `/ativar` (abaixo).
 - Não toca em saldo, tarifa, cliente nem na descrição do DID.
 - DID já inativo, livre, não reservado e sem destinos responde "já inativo" e não escreve nada.
 
 Auditoria: uma linha no `pkg_did_history` com "Inativado via Discord por <usuário> (<id>). Motivo: ..." (aparece na tela do Magnus), a mensagem no canal com o motivo e o estado anterior, e um log JSON `did_inativado` no `journalctl`. Num DID que já estava sem dono não há linha de histórico, então o motivo fica só no canal e no log.
+
+### Ativar um DID
+
+`/ativar 551133334444 reativado a pedido do cliente` liga o flag `activated` de **um** DID inativo, com o mesmo botão de confirmação, motivo obrigatório e travas do `/inativar` (mesmo `id` conferido sob `FOR UPDATE`, um DID por vez, só dígitos).
+
+- Numa transação, faz `UPDATE pkg_did SET activated = 1` e grava **sempre** uma linha em `pkg_did_history` ("Ativado via Discord por <usuário> (<id>). Motivo: ...", com `username` do dono atual ou vazio se não houver). **Não** reserva, não devolve cliente nem recria destinos: o DID volta livre e ativo, e quem vincular é a equipe pelo Magnus.
+- DID já ativo responde "já ativo" e não escreve nada.
+- O motivo também fica na mensagem do canal e no log JSON `did_ativado`.
+- Não precisa de grant novo: `UPDATE (activated)` em `pkg_did` e `INSERT` em `pkg_did_history` já existem para o `/inativar`.
 
 ## Requisitos
 
@@ -155,9 +164,9 @@ GRANT SELECT ON mbilling.pkg_user TO 'portab'@'localhost';
 GRANT SELECT ON mbilling.pkg_sip TO 'portab'@'localhost';"
 ```
 
-### Grants extras para o /inativar
+### Grants extras para o /inativar e o /ativar
 
-O `/inativar` usa o mesmo usuário `portab` da consulta e precisa **dos dois blocos**: os `SELECT` de leitura acima (ele lê `pkg_did`, `pkg_did_destination` e `pkg_user` antes de escrever) mais estes extras. A escrita é **por coluna**, então mesmo com um bug o usuário não consegue alterar tarifa, descrição, saldo nem apagar um DID.
+O `/inativar` e o `/ativar` usam o mesmo usuário `portab` da consulta e precisa **dos dois blocos**: os `SELECT` de leitura acima (ele lê `pkg_did`, `pkg_did_destination` e `pkg_user` antes de escrever) mais estes extras. A escrita é **por coluna**, então mesmo com um bug o usuário não consegue alterar tarifa, descrição, saldo nem apagar um DID.
 
 ```bash
 mysql -uroot -p -e "GRANT UPDATE (id_user, reserved, activated) ON mbilling.pkg_did TO 'portab'@'localhost';
@@ -177,9 +186,9 @@ GRANT SELECT ON `mbilling`.`pkg_user`
 GRANT SELECT ON `mbilling`.`pkg_sip`
 ```
 
-Faltando algum `SELECT`, o `/inativar` responde "Erro ao inativar" e o log do serviço mostra `SELECT command denied`.
+Faltando algum `SELECT`, o `/inativar` responde "Erro ao inativar" (e o `/ativar`, "Erro ao ativar") e o log do serviço mostra `SELECT command denied`.
 
-Não há variável nova: o `/inativar` usa o `MAGNUS_DB_URL` e só é registrado quando ele está preenchido. Sem os grants acima, o comando responde com erro e não altera nada.
+Não há variável nova: os dois comandos usam o `MAGNUS_DB_URL` e só são registrados quando ele está preenchido. Sem os grants acima, o comando responde com erro e não altera nada.
 
 Antes de usar em produção:
 
@@ -195,10 +204,11 @@ Se a consulta falhar, a resposta mostra `Magnus: consulta falhou` e o erro SQL e
 /numero 551133334444
 ```
 
-Aceita o número com ou sem `55`. Para liberar e inativar um DID (quem passa pelas travas de canal e cargo):
+Aceita o número com ou sem `55`. Para liberar e inativar, ou ativar, um DID (quem passa pelas travas de canal e cargo):
 
 ```
 /inativar 551133334444 linha cancelada a pedido do cliente
+/ativar 551133334444 reativado a pedido do cliente
 ```
 
 Também há uma API local, só em `127.0.0.1`:

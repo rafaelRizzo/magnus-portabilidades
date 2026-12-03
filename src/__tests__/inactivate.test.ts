@@ -85,7 +85,7 @@ const scenario = (
     }
 }
 
-const writes = (calls: { sql: string }[]) =>
+const writes = (calls: { sql: string; values: unknown[] }[]) =>
     calls.filter((c) => /^(INSERT|UPDATE|DELETE)/.test(c.sql))
 
 const target = (over: Partial<Target> = {}): Target => ({
@@ -392,4 +392,85 @@ describe("run", () => {
             expect(log).toHaveLength(0)
         },
     )
+})
+
+describe("activate", () => {
+    test("grava histórico e liga activated, por id, dentro de uma transação", async () => {
+        const { db, calls, log } = fakeDb(
+            scenario({ did: [didRow({ activated: 0 })] }),
+        )
+        await buildInactivator(db).activate(
+            target({ activated: false }),
+            "ator (1)",
+            "teste",
+        )
+
+        expect(log).toEqual(["BEGIN", "COMMIT"])
+        const [history, update, ...rest] = writes(calls)
+        expect(rest).toEqual([])
+        expect(history?.sql).toMatch(/^INSERT INTO pkg_did_history/)
+        expect(history?.values).toEqual([
+            "demo",
+            "551100000001",
+            "Ativado via Discord por ator (1). Motivo: teste",
+        ])
+        expect(update?.sql).toBe(
+            "UPDATE pkg_did SET activated = 1 WHERE id = ? LIMIT 1",
+        )
+        expect(update?.values).toEqual([7])
+    })
+
+    test("já ativo sob lock: desfaz sem escrever", async () => {
+        const { db, calls, log } = fakeDb(scenario())
+        await expect(
+            buildInactivator(db).activate(target(), "ator (1)", "teste"),
+        ).rejects.toBeInstanceOf(InactivationError)
+        expect(log).toEqual(["BEGIN", "ROLLBACK"])
+        expect(writes(calls)).toEqual([])
+    })
+
+    test("dono mudou desde a confirmação: desfaz sem escrever", async () => {
+        const { db, calls } = fakeDb(
+            scenario({ locked: [didRow({ activated: 0, id_user: 99 })] }),
+        )
+        await expect(
+            buildInactivator(db).activate(
+                target({ activated: false }),
+                "ator (1)",
+                "teste",
+            ),
+        ).rejects.toBeInstanceOf(InactivationError)
+        expect(writes(calls)).toEqual([])
+    })
+
+    test("UPDATE que não afeta exatamente 1 linha desfaz a transação", async () => {
+        const { db, log } = fakeDb(
+            scenario({ did: [didRow({ activated: 0 })], update: 0 }),
+        )
+        await expect(
+            buildInactivator(db).activate(
+                target({ activated: false }),
+                "ator (1)",
+                "teste",
+            ),
+        ).rejects.toBeInstanceOf(InactivationError)
+        expect(log).toEqual(["BEGIN", "ROLLBACK"])
+    })
+
+    test("sem dono: grava histórico com username nulo e liga o flag", async () => {
+        const { db, calls } = fakeDb(
+            scenario({
+                did: [didRow({ activated: 0, reserved: 0, id_user: null })],
+            }),
+        )
+        await buildInactivator(db).activate(
+            target({ activated: false, userId: null, username: null }),
+            "ator (1)",
+            "teste",
+        )
+        const [history, update] = writes(calls)
+        expect(history?.sql).toMatch(/^INSERT INTO pkg_did_history/)
+        expect(history?.values[0]).toBeNull()
+        expect(update?.sql).toMatch(/^UPDATE pkg_did SET activated = 1/)
+    })
 })

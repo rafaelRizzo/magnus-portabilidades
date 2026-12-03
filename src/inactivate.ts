@@ -1,5 +1,6 @@
-// Única escrita do projeto no MySQL do Magnus: inativar um DID.
-// Só desce: libera, desreserva e inativa. Nenhum SQL daqui ativa ou reserva, e tudo age por id, nunca por número.
+// Únicas escritas do projeto no MySQL do Magnus: inativar e ativar um DID.
+// Inativar libera, desreserva e inativa. Ativar só liga o flag activated: nunca reserva nem devolve dono ou destinos.
+// Tudo age por id, nunca por número.
 import { SQL } from "bun"
 import {
     type DestinationRow,
@@ -91,6 +92,31 @@ const loadTarget = async (q: Query, row: Row): Promise<Target> => {
     }
 }
 
+// Roda antes de abrir a transação: id inválido nem chega ao banco
+const assertId = (id: number) => {
+    if (!Number.isInteger(id) || id <= 0) {
+        throw new InactivationError("DID inválido.")
+    }
+}
+
+// Trava o DID pelo id e recusa se o número ou o dono mudaram desde a confirmação
+const lockTarget = async (tx: Query, expected: Target): Promise<Target> => {
+    const { id } = expected
+    const [row] = await tx`
+        SELECT id, did, activated, reserved, id_user
+        FROM pkg_did WHERE id = ${id} FOR UPDATE`
+    if (
+        !row ||
+        String(row.did).trim() !== expected.did ||
+        toId(row.id_user) !== expected.userId
+    ) {
+        throw new InactivationError(
+            "O DID mudou desde a confirmação. Nada foi alterado, rode o comando de novo.",
+        )
+    }
+    return loadTarget(tx, row)
+}
+
 export const buildInactivator = (db: Db) => ({
     // Exige exatamente 1 candidato: a chave perde o 9º dígito (e o do meio de um 0800), então vários DIDs podem casar.
     // Com vários, só segue se o texto digitado for igual ao número guardado de um deles.
@@ -127,23 +153,9 @@ export const buildInactivator = (db: Db) => ({
         reason: string,
     ): Promise<Target> {
         const { id } = expected
-        if (!Number.isInteger(id) || id <= 0) {
-            throw new InactivationError("DID inválido.")
-        }
+        assertId(id)
         return db.begin(async (tx) => {
-            const [row] = await tx`
-                SELECT id, did, activated, reserved, id_user
-                FROM pkg_did WHERE id = ${id} FOR UPDATE`
-            if (
-                !row ||
-                String(row.did).trim() !== expected.did ||
-                toId(row.id_user) !== expected.userId
-            ) {
-                throw new InactivationError(
-                    "O DID mudou desde a confirmação. Nada foi alterado, rode o comando de novo.",
-                )
-            }
-            const current = await loadTarget(tx, row)
+            const current = await lockTarget(tx, expected)
 
             // Sem dono não há uso nem histórico a fechar
             if (current.userId !== null) {
@@ -165,6 +177,40 @@ export const buildInactivator = (db: Db) => ({
             const result = await tx`
                 UPDATE pkg_did SET id_user = NULL, reserved = 0, activated = 0
                 WHERE id = ${id} LIMIT 1`
+            if (result.affectedRows !== 1) {
+                throw new InactivationError(
+                    "Não foi possível atualizar o DID. Nada foi alterado.",
+                )
+            }
+            return current
+        })
+    },
+
+    // Só liga o flag e deixa uma linha no histórico: dono, reserva e destinos ficam como estão. Ligado por outra pessoa entre o pedido e o clique também é recusado.
+    async activate(
+        expected: Target,
+        actor: string,
+        reason: string,
+    ): Promise<Target> {
+        assertId(expected.id)
+        return db.begin(async (tx) => {
+            const current = await lockTarget(tx, expected)
+            if (current.activated) {
+                throw new InactivationError(
+                    "O DID já está ativo. Nada foi alterado.",
+                )
+            }
+            // Sempre grava, com ou sem dono: o DID inativado costuma estar sem dono (username NULL)
+            const description =
+                `Ativado via Discord por ${actor}. Motivo: ${reason}`.slice(
+                    0,
+                    500,
+                )
+            await tx`
+                INSERT INTO pkg_did_history (username, did, reservationdate, releasedate, month_payed, description)
+                VALUES (${current.username}, ${current.did}, NOW(), NOW(), 0, ${description})`
+            const result = await tx`
+                UPDATE pkg_did SET activated = 1 WHERE id = ${current.id} LIMIT 1`
             if (result.affectedRows !== 1) {
                 throw new InactivationError(
                     "Não foi possível atualizar o DID. Nada foi alterado.",

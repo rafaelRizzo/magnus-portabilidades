@@ -133,6 +133,13 @@ export const describeInactivationPreview = (target: Target, reason: string) =>
         "-# Vai apagar os destinos, tirar o cliente, deixar não reservado e inativar. O bot não desfaz.",
     ].join("\n")
 
+export const describeActivationPreview = (target: Target, reason: string) =>
+    [
+        ...describeTarget(target),
+        row("Motivo", escapeMarkdown(reason, 200)),
+        "-# Só liga o flag ativo. Cliente, reserva e destinos continuam como estão.",
+    ].join("\n")
+
 // Vários DIDs casam com o número: nada é alterado e o usuário digita o número exato
 export const describeAmbiguous = (dids: string[]) =>
     [
@@ -156,3 +163,6 @@ export const describeInactivated = (
         `-# <t:${ts}:F> (<t:${ts}:R>)`,
     ].join("\n")
 }
+
+// Ativar mostra quem fez e o estado anterior, igual a inativar
+export const describeActivated = describeInactivated
