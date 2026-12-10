@@ -9,9 +9,12 @@ import {
 } from "../configure"
 
 describe("parseConfigureDid", () => {
-    test.each(["551133334444", "5511933334444"])("aceita %s", (did) => {
-        expect(parseConfigureDid(did)).toBe(did)
-    })
+    test.each(["551133334444", "5511933334444", "558004741717"])(
+        "aceita %s",
+        (did) => {
+            expect(parseConfigureDid(did)).toBe(did)
+        },
+    )
     test.each([
         "1133334444",
         "55113333444",
@@ -19,6 +22,9 @@ describe("parseConfigureDid", () => {
         "+551133334444",
         "55113333444a",
         "5511%",
+        "5508004741717",
+        "55800474171",
+        "5580047417171",
     ])("rejeita %s", (did) => {
         expect(parseConfigureDid(did)).toBeNull()
     })

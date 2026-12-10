@@ -2,7 +2,12 @@
 // Upsert do DID: se o número não existe, cria (nasce livre e ativo); se existe e está livre, usa. Nunca cria empresa.
 // Tudo numa transação, por id, com o DID e a empresa travados (FOR UPDATE).
 import { SQL } from "bun"
-import { type Destination, generateSecret, sipContext } from "./configure"
+import {
+    type Destination,
+    DID_PATTERN,
+    generateSecret,
+    sipContext,
+} from "./configure"
 import type { Db } from "./inactivate"
 import { numberKey } from "./number"
 
@@ -125,13 +130,13 @@ export const buildProvisioner = (db: Db) => {
             }
         },
 
-        // DIDs livres (sem dono e não reservados) no formato 55 + DDD + número, para o autocomplete
+        // DIDs livres (sem dono e não reservados) no formato aceito pelo /configurar (DID_PATTERN), para o autocomplete
         async freeDids(text: string, limit: number): Promise<string[]> {
             const digits = text.replace(/\D/g, "")
             const rows = await db`
                 SELECT did FROM pkg_did
                 WHERE id_user IS NULL AND COALESCE(reserved, 0) = 0
-                AND did REGEXP '^55[1-9][0-9][2-9][0-9]{7,8}$' AND did LIKE ${`%${digits}%`}
+                AND did REGEXP ${DID_PATTERN} AND did LIKE ${`%${digits}%`}
                 ORDER BY did
                 LIMIT ${limit}`
             return rows.map((r) => String(r.did).trim())
