@@ -202,12 +202,14 @@ describe("inativação", () => {
         activated: true,
         reserved: true,
         destinations: ["Telefone 1100000002", "Conta SIP ramal1"],
+        sips: [{ id: 5, name: "ramal1" }],
     }
 
     test("confirmação mostra cliente, estado e destinos que serão perdidos", () => {
         const text = describeInactivationPreview(target, "linha cancelada")
         expect(text).toContain("**Cliente:** demo \\(Demo \\*Teste\\*\\)")
         expect(text).toContain("**Estado:** Ativo, reservado")
+        expect(text).toContain("**Conta SIP a apagar:** ramal1")
         expect(text).toContain("Telefone 1100000002, Conta SIP ramal1")
         expect(text).toContain("**Motivo:** linha cancelada")
         expect(text).toContain("O bot não desfaz")

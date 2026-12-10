@@ -171,6 +171,7 @@ O `/inativar` e o `/ativar` usam o mesmo usuário `portab` da consulta e precisa
 ```bash
 mysql -uroot -p -e "GRANT UPDATE (id_user, reserved, activated) ON mbilling.pkg_did TO 'portab'@'localhost';
 GRANT DELETE ON mbilling.pkg_did_destination TO 'portab'@'localhost';
+GRANT DELETE ON mbilling.pkg_sip TO 'portab'@'localhost';
 GRANT SELECT, UPDATE (status, releasedate) ON mbilling.pkg_did_use TO 'portab'@'localhost';
 GRANT INSERT ON mbilling.pkg_did_history TO 'portab'@'localhost';"
 ```
@@ -183,7 +184,7 @@ GRANT SELECT, DELETE ON `mbilling`.`pkg_did_destination`
 GRANT SELECT, UPDATE (status, releasedate) ON `mbilling`.`pkg_did_use`
 GRANT INSERT ON `mbilling`.`pkg_did_history`
 GRANT SELECT ON `mbilling`.`pkg_user`
-GRANT SELECT ON `mbilling`.`pkg_sip`
+GRANT SELECT, DELETE ON `mbilling`.`pkg_sip`
 ```
 
 Faltando algum `SELECT`, o `/inativar` responde "Erro ao inativar" (e o `/ativar`, "Erro ao ativar") e o log do serviço mostra `SELECT command denied`.

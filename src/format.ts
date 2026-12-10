@@ -130,7 +130,17 @@ export const describeInactivationPreview = (target: Target, reason: string) =>
     [
         ...describeTarget(target),
         row("Motivo", escapeMarkdown(reason, 200)),
-        "-# Vai apagar os destinos, tirar o cliente, deixar não reservado e inativar. O bot não desfaz.",
+        ...(target.sips.length && target.userId !== null
+            ? [
+                  row(
+                      "Conta SIP a apagar",
+                      target.sips
+                          .map((s) => escapeMarkdown(s.name, 64))
+                          .join(", "),
+                  ),
+              ]
+            : []),
+        "-# Vai apagar os destinos e a conta SIP (se ninguém mais a usar), tirar o cliente, deixar não reservado e inativar. O bot não desfaz.",
     ].join("\n")
 
 export const describeActivationPreview = (target: Target, reason: string) =>
@@ -150,7 +160,7 @@ export const describeAmbiguous = (dids: string[]) =>
 
 // Resultado que fica no canal: quem fez, quando e o que existia antes
 export const describeInactivated = (
-    target: Target,
+    target: Target & { deletedSips?: string[] },
     userId: string,
     at: number,
     reason: string,
@@ -160,6 +170,16 @@ export const describeInactivated = (
         row("Por", `<@${userId.replace(/\D/g, "")}>`),
         row("Motivo", escapeMarkdown(reason, 200)),
         ...describeTarget(target, " antes"),
+        ...(target.deletedSips?.length
+            ? [
+                  row(
+                      "Conta SIP apagada",
+                      target.deletedSips
+                          .map((n) => escapeMarkdown(n, 64))
+                          .join(", "),
+                  ),
+              ]
+            : []),
         `-# <t:${ts}:F> (<t:${ts}:R>)`,
     ].join("\n")
 }

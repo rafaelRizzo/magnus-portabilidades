@@ -97,6 +97,7 @@ const target = (over: Partial<Target> = {}): Target => ({
     activated: true,
     reserved: true,
     destinations: ["Telefone 1100000002"],
+    sips: [],
     ...over,
 })
 
@@ -255,6 +256,61 @@ describe("preview", () => {
 })
 
 describe("run", () => {
+    test("apaga a conta SIP do dono depois dos destinos e devolve o nome", async () => {
+        const base = scenario({
+            destinations: [
+                {
+                    ...destination,
+                    voip_call: 1,
+                    id_sip: 5,
+                    sip_name: "ramal1",
+                },
+            ],
+        })
+        const { db, calls } = fakeDb((sql, v) =>
+            sql.startsWith("DELETE FROM pkg_sip") ? 1 : base(sql, v),
+        )
+        const done = await buildInactivator(db).run(
+            target({ sips: [{ id: 5, name: "ramal1" }] }),
+            "ator (1)",
+            "teste",
+        )
+
+        expect(done.deletedSips).toEqual(["ramal1"])
+        const order = writes(calls).map((c) =>
+            c.sql.split(" ").slice(0, 3).join(" "),
+        )
+        expect(order.slice(-2)).toEqual([
+            "UPDATE pkg_did SET",
+            "DELETE FROM pkg_sip",
+        ])
+        const del = calls.find((c) => c.sql.startsWith("DELETE FROM pkg_sip"))
+        expect(del?.sql).toContain("id_user = ?")
+        expect(del?.sql).toContain("NOT EXISTS")
+        expect(del?.values).toEqual([5, 42, 5])
+    })
+
+    test("conta SIP ainda usada por outro destino não é apagada", async () => {
+        const { db } = fakeDb(
+            scenario({
+                destinations: [
+                    {
+                        ...destination,
+                        voip_call: 1,
+                        id_sip: 5,
+                        sip_name: "ramal1",
+                    },
+                ],
+            }),
+        )
+        const done = await buildInactivator(db).run(
+            target({ sips: [{ id: 5, name: "ramal1" }] }),
+            "ator (1)",
+            "teste",
+        )
+        expect(done.deletedSips).toEqual([])
+    })
+
     test("grava na ordem: histórico, uso, destinos e DID, dentro de uma transação", async () => {
         const { db, calls, log } = fakeDb(scenario())
         const done = await buildInactivator(db).run(
