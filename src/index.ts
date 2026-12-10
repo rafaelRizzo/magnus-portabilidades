@@ -5,7 +5,7 @@ import { createCarriers } from "./carriers"
 import { env } from "./env"
 import { createInactivator } from "./inactivate"
 import { createIngest } from "./ingest"
-import { createMagnus } from "./magnus"
+import { createMagnus, createTrunkHosts } from "./magnus"
 import { buildServer } from "./server"
 import { startCapture } from "./tcpdump"
 
@@ -17,7 +17,10 @@ process.on("unhandledRejection", (reason) =>
 const buffer = createInviteBuffer()
 
 // A primeira leitura precisa funcionar: sem a lista de operadoras todo INVITE seria descartado em silêncio
-const carriers = createCarriers()
+const carriers = createCarriers(
+    undefined,
+    env.MAGNUS_DB_URL ? createTrunkHosts(env.MAGNUS_DB_URL) : undefined,
+)
 await carriers.refresh()
 setInterval(() => {
     carriers
