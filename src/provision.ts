@@ -143,18 +143,25 @@ export const buildProvisioner = (db: Db) => {
                 }
                 const username = String(company.username)
 
+                // Conta escolhida na lista, ou a que leva o nome do DID
+                const accountName =
+                    destination.kind === "account" ? destination.name : sipName
                 let sip: Provisioned["sip"]
-                if (destination.kind === "sip") {
+                if (destination.kind !== "ip") {
                     const [existing] = await tx`
-                        SELECT id, id_user FROM pkg_sip WHERE name = ${sipName} LIMIT 1 FOR UPDATE`
+                        SELECT id, id_user FROM pkg_sip WHERE name = ${accountName} LIMIT 1 FOR UPDATE`
                     if (existing) {
                         // Conta de outra empresa nunca é reaproveitada
                         if (toId(existing.id_user) !== companyId) {
                             throw new ProvisionError(
-                                `Já existe uma conta SIP ${sipName} de outra empresa. Nada foi alterado.`,
+                                `Já existe uma conta SIP ${accountName} de outra empresa. Nada foi alterado.`,
                             )
                         }
-                        sip = { name: sipName, created: false }
+                        sip = { name: accountName, created: false }
+                    } else if (destination.kind === "account") {
+                        throw new ProvisionError(
+                            `Conta SIP ${accountName} não encontrada. Nada foi alterado.`,
+                        )
                     } else {
                         const secret = generateSecret()
                         // Confere o schema antes: coluna que não existe aqui desfaz tudo em vez de criar conta fora do padrão
@@ -214,7 +221,7 @@ export const buildProvisioner = (db: Db) => {
                 // voip_call 10 = Contexto (Dial da conta SIP), 11 = IP (destination), como o describeDestination lê
                 await tx`
                     INSERT INTO pkg_did_destination (id_user, id_did, voip_call, destination, context, priority, activated)
-                    VALUES (${companyId}, ${target.id}, ${destination.kind === "sip" ? 10 : 11}, ${destination.kind === "ip" ? destination.ip : ""}, ${destination.kind === "sip" ? sipContext(sipName) : null}, 0, 1)`
+                    VALUES (${companyId}, ${target.id}, ${destination.kind === "ip" ? 11 : 10}, ${destination.kind === "ip" ? destination.ip : ""}, ${destination.kind === "ip" ? null : sipContext(accountName)}, 0, 1)`
 
                 return {
                     did: target.did,

@@ -6,15 +6,32 @@ import { SQL } from "bun"
 export type Company = { id: number; username: string; name: string | null }
 
 export type Companies = {
-    search: (text: string) => Promise<Company[]>
+    // items: até MAX_CHOICES empresas; total: quantas casam com o texto (para avisar que há mais)
+    search: (text: string) => Promise<{ items: Company[]; total: number }>
     byId: (id: number) => Promise<Company | null>
+    // Contas SIP da empresa cujo nome contém o texto (até MAX_SIP_CHOICES)
+    sipAccounts: (companyId: number, text: string) => Promise<string[]>
 }
+
+// Opções que cabem no autocomplete do Discord (máximo 25), com 1 reservada para o aviso de que há mais
+export const MAX_CHOICES = 24
+
+// Contas SIP listadas no autocomplete do destino (sobram vagas depois das 2 opções fixas)
+export const MAX_SIP_CHOICES = 22
+
+// Valor da opção de aviso: não é empresa, só orienta a digitar para filtrar
+export const MORE_HINT = "hint:more"
 
 export type CompanyChoice =
     | { kind: "existing"; id: number }
+    | { kind: "hint" }
     | { kind: "text"; text: string }
 
-export type Destination = { kind: "ip"; ip: string } | { kind: "sip" }
+// sip: conta com o nome do DID (usa se existir, senão cria). account: conta existente da empresa, escolhida na lista.
+export type Destination =
+    | { kind: "ip"; ip: string }
+    | { kind: "sip" }
+    | { kind: "account"; name: string }
 
 const SECRET_ALPHABET =
     "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789"
@@ -26,15 +43,18 @@ export const parseConfigureDid = (raw: string) =>
 // Valor do autocomplete: `id:N` empresa existente. Texto solto vira busca exata na hora de enviar. O bot não cria empresa.
 export const parseCompany = (raw: string): CompanyChoice | null => {
     const value = raw.trim()
+    if (value === MORE_HINT) return { kind: "hint" }
     const existing = /^id:(\d{1,10})$/.exec(value)
     if (existing) return { kind: "existing", id: Number(existing[1]) }
     return value ? { kind: "text", text: value } : null
 }
 
-// `sip` = conta SIP com o nome do DID (usa se existir, senão cria). IPv4 solto ou `ip:x.x.x.x` = destino por IP.
+// `sip` = conta SIP com o nome do DID (usa se existir, senão cria). `sip:nome` = conta existente. IPv4 solto ou `ip:x.x.x.x` = destino por IP.
 export const parseDestination = (raw: string): Destination | null => {
     const value = raw.trim()
     if (value.toLowerCase() === "sip") return { kind: "sip" }
+    const account = /^sip:([A-Za-z0-9._-]{1,80})$/i.exec(value)
+    if (account) return { kind: "account", name: account[1] as string }
     const ip = value.replace(/^ip:/i, "")
     return isIPv4(ip) ? { kind: "ip", ip } : null
 }
@@ -82,7 +102,7 @@ const toCompany = (r: UserRow): Company => ({
 export const createCompanies = (url: string): Companies => {
     const sql = new SQL(url)
     return {
-        // Até 25, o máximo de opções do Discord. Sem texto, as primeiras em ordem alfabética.
+        // Sem texto, as primeiras em ordem alfabética. total conta todas as que casam, para avisar quando passa do limite.
         search: async (text) => {
             const like = `%${escapeLike(text.trim())}%`
             const rows: UserRow[] = await sql`
@@ -90,8 +110,22 @@ export const createCompanies = (url: string): Companies => {
                 FROM pkg_user
                 WHERE username LIKE ${like} OR company_name LIKE ${like} OR firstname LIKE ${like} OR lastname LIKE ${like}
                 ORDER BY company_name, username
-                LIMIT 25`
-            return rows.map(toCompany)
+                LIMIT ${MAX_CHOICES}`
+            const [count] = await sql`
+                SELECT COUNT(*) AS total FROM pkg_user
+                WHERE username LIKE ${like} OR company_name LIKE ${like} OR firstname LIKE ${like} OR lastname LIKE ${like}`
+            return {
+                items: rows.map(toCompany),
+                total: Number(count?.total ?? rows.length),
+            }
+        },
+        sipAccounts: async (companyId, text) => {
+            const rows: { name: string }[] = await sql`
+                SELECT name FROM pkg_sip
+                WHERE id_user = ${companyId} AND name LIKE ${`%${escapeLike(text.trim())}%`}
+                ORDER BY (name = ${text.trim()}) DESC, name
+                LIMIT ${MAX_SIP_CHOICES}`
+            return rows.map((r) => String(r.name))
         },
         byId: async (id) => {
             const rows: UserRow[] = await sql`

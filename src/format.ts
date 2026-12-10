@@ -1,5 +1,6 @@
 // Monta o texto da resposta do bot: ligação, tronco, cliente e destino no Magnus.
 import type { InviteEvent } from "./buffer"
+import type { Destination } from "./configure"
 import { sipMatchesDid, type Target } from "./inactivate"
 import type { DidInfo, SipAccount } from "./magnus"
 
@@ -231,7 +232,7 @@ export const describeConfigured = (
     done: {
         did: string
         company: string
-        destination: { kind: "ip"; ip: string } | { kind: "sip" }
+        destination: Destination
         sip?: { name: string; created: boolean } | undefined
     },
     userId: string,

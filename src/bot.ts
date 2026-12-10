@@ -19,6 +19,7 @@ import {
 import type { InviteBuffer, InviteEvent } from "./buffer"
 import {
     type Companies,
+    MORE_HINT,
     parseCompany,
     parseConfigureDid,
     parseDestination,
@@ -639,7 +640,7 @@ export const startBot = async (config: BotConfig, buffer: InviteBuffer) => {
             )
     }
 
-    // Autocomplete: empresas do Magnus (ou criar nova) e destino (conta SIP do DID ou IP digitado)
+    // Autocomplete: empresas do Magnus e destino (conta SIP do DID ou IP digitado)
     const handleAutocomplete = async (interaction: AutocompleteInteraction) => {
         if (refusal(interaction) || !config.companies) {
             await interaction.respond([])
@@ -648,15 +649,22 @@ export const startBot = async (config: BotConfig, buffer: InviteBuffer) => {
         const focused = interaction.options.getFocused(true)
         const typed = focused.value.trim()
         if (focused.name === "empresa") {
-            const found = await config.companies.search(typed)
-            const choices = found.map((c) => ({
+            const { items, total } = await config.companies.search(typed)
+            const choices = items.map((c) => ({
                 name: `${c.username}${c.name ? ` - ${c.name}` : ""}`.slice(
                     0,
                     100,
                 ),
                 value: `id:${c.id}`,
             }))
-            await interaction.respond(choices.slice(0, 25))
+            // O Discord só mostra 25 opções e não pagina: avisa que há mais e manda filtrar digitando
+            if (total > items.length) {
+                choices.unshift({
+                    name: `🔎 Mostrando ${items.length} de ${total}. Digite parte do nome ou usuário para filtrar`,
+                    value: MORE_HINT,
+                })
+            }
+            await interaction.respond(choices)
             return
         }
         const did = parseConfigureDid(
@@ -670,12 +678,30 @@ export const startBot = async (config: BotConfig, buffer: InviteBuffer) => {
                 value: "sip",
             },
         ]
-        const destination = parseDestination(typed)
-        if (destination?.kind === "ip") {
-            choices.unshift({
-                name: `IP ${destination.ip}`,
-                value: `ip:${destination.ip}`,
-            })
+        // IP: com um IPv4 completo vira a opção; senão uma dica de como usar (o Discord não aceita campo livre sem opção)
+        const ip = parseDestination(typed)
+        choices.push(
+            ip?.kind === "ip"
+                ? { name: `IP ${ip.ip}`, value: `ip:${ip.ip}` }
+                : {
+                      name: "🌐 IP: digite o endereço, ex: 192.0.2.10",
+                      value: "hint:ip",
+                  },
+        )
+        // Contas SIP da empresa já escolhida
+        const company = parseCompany(
+            interaction.options.getString("empresa") ?? "",
+        )
+        if (company?.kind === "existing") {
+            for (const name of await config.companies.sipAccounts(
+                company.id,
+                typed,
+            )) {
+                choices.push({
+                    name: `Conta SIP ${name}`,
+                    value: `sip:${name}`,
+                })
+            }
         }
         await interaction.respond(choices)
     }
@@ -704,9 +730,14 @@ export const startBot = async (config: BotConfig, buffer: InviteBuffer) => {
             )
             return
         }
-        const destination = parseDestination(
-            interaction.options.getString("destino", true),
-        )
+        const rawDestination = interaction.options.getString("destino", true)
+        if (rawDestination.startsWith("hint:")) {
+            await fail(
+                "Essa opção é só um aviso. Para IP, digite o endereço, ex: 192.0.2.10.",
+            )
+            return
+        }
+        const destination = parseDestination(rawDestination)
         if (!destination) {
             await fail(
                 "Destino inválido. Escolha a conta SIP da lista ou digite um IPv4.",
@@ -716,6 +747,12 @@ export const startBot = async (config: BotConfig, buffer: InviteBuffer) => {
         const choice = parseCompany(
             interaction.options.getString("empresa", true),
         )
+        if (choice?.kind === "hint") {
+            await fail(
+                "Essa opção é só um aviso. Digite parte do nome ou usuário da empresa e escolha uma da lista.",
+            )
+            return
+        }
         if (!choice) {
             await fail("Empresa inválida. Escolha uma da lista.")
             return
@@ -725,7 +762,7 @@ export const startBot = async (config: BotConfig, buffer: InviteBuffer) => {
         const match =
             choice.kind === "existing"
                 ? await config.companies.byId(choice.id)
-                : (await config.companies.search(choice.text)).find(
+                : (await config.companies.search(choice.text)).items.find(
                       (c) =>
                           c.username.toLowerCase() ===
                               choice.text.toLowerCase() ||
@@ -773,6 +810,21 @@ export const startBot = async (config: BotConfig, buffer: InviteBuffer) => {
             return
         }
 
+        // Conta escolhida na lista: precisa existir e ser da empresa
+        if (
+            destination.kind === "account" &&
+            !(
+                await config.companies.sipAccounts(match.id, destination.name)
+            ).includes(destination.name)
+        ) {
+            await interaction.editReply(
+                status(
+                    `Conta SIP **${destination.name}** não encontrada nessa empresa. Nada foi alterado.`,
+                ),
+            )
+            return
+        }
+
         const click = await confirm(interaction, {
             title: `Configurar DID ${state.target.did}?`,
             body: describeConfigurePreview({
@@ -781,7 +833,9 @@ export const startBot = async (config: BotConfig, buffer: InviteBuffer) => {
                 destination:
                     destination.kind === "ip"
                         ? `IP ${destination.ip}`
-                        : `Conta SIP ${did}${state.sip ? " (já existe, será reaproveitada)" : " (será criada, senha aleatória)"}`,
+                        : destination.kind === "account"
+                          ? `Conta SIP ${destination.name} (existente da empresa)`
+                          : `Conta SIP ${did}${state.sip ? " (já existe, será reaproveitada)" : " (será criada, senha aleatória)"}`,
                 activate: !state.target.activated,
             }),
             action: "Configurar",
