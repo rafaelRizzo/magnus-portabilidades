@@ -61,7 +61,7 @@ flowchart LR
     I[(MySQL do Magnus)] -->|cliente e destino| H
 ```
 
-1. O **coletor** roda `tcpdump` só para INVITEs UDP que chegam ao servidor e extrai número chamado, quem ligou, IP de origem e `Call-ID`.
+1. O **coletor** roda `tcpdump` só para INVITEs UDP que chegam ao servidor e extrai número chamado, quem ligou, IP de origem e `Call-ID`. Lê os headers na forma longa (`From`, `Call-ID`) e na compacta (`f`, `i`), que algumas operadoras usam.
 2. Só contam INVITEs vindos de **IP de operadora**. A lista vem do `asterisk -rx "sip show peers"` e é relida a cada 60 segundos, então um trunk novo ou com IP novo entra sozinho. Trunk cadastrado por **domínio** (ex: `voz.exemplo.com.br`) tem o host lido de `pkg_trunk.host` no Magnus e resolvido por DNS, pois o INVITE pode vir de um IP que o `sip show peers` não mostra.
 3. O número é comparado por **55 + DDD + últimos 8 dígitos**. Qualquer formato de entrada vale (com ou sem `55`, `+`, `0` inicial e 9º dígito) e a forma comparada sempre sai com `55`.
 4. Os INVITEs ficam num **buffer em memória** por 30 minutos. Sem banco e sem Redis.
