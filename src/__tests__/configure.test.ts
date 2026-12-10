@@ -5,6 +5,7 @@ import {
     parseCompany,
     parseConfigureDid,
     parseDestination,
+    sipContext,
 } from "../configure"
 
 describe("parseConfigureDid", () => {
@@ -64,5 +65,13 @@ describe("generateSecret", () => {
         const a = generateSecret()
         expect(a).toMatch(/^[A-HJ-NP-Za-km-z2-9]{16}$/)
         expect(generateSecret()).not.toBe(a)
+    })
+})
+
+describe("sipContext", () => {
+    test("Dial da conta no formato do Magnus", () => {
+        expect(sipContext("551120501120")).toBe(
+            "exten => _X.,1,Dial(SIP/551120501120/${EXTEN})",
+        )
     })
 })

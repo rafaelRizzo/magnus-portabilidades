@@ -10,12 +10,14 @@ const url = process.env.MAGNUS_TEST_DB_URL
 
 // Subconjunto das colunas reais do Magnus, todas InnoDB. Dados fictícios.
 const SCHEMA = [
-    "DROP TABLE IF EXISTS pkg_did_use, pkg_did_destination, pkg_did, pkg_sip, pkg_user",
+    "DROP TABLE IF EXISTS pkg_did_use, pkg_did_destination, pkg_did, pkg_sip, pkg_trunk_group, pkg_user",
     `CREATE TABLE pkg_user (id INT PRIMARY KEY AUTO_INCREMENT, username VARCHAR(50), credit DECIMAL(15,5) NOT NULL DEFAULT 0) ENGINE=InnoDB`,
-    `CREATE TABLE pkg_sip (id INT PRIMARY KEY AUTO_INCREMENT, id_user INT NOT NULL, name VARCHAR(80) NOT NULL UNIQUE, accountcode VARCHAR(30) NOT NULL, defaultuser VARCHAR(80) NOT NULL, secret VARCHAR(80) NOT NULL, callerid VARCHAR(80) NULL, host VARCHAR(31) NOT NULL DEFAULT 'dynamic', context VARCHAR(80) NOT NULL DEFAULT 'billing', nat VARCHAR(30) NOT NULL DEFAULT 'force_rport') ENGINE=InnoDB`,
+    "CREATE TABLE pkg_trunk_group (id INT PRIMARY KEY AUTO_INCREMENT, name VARCHAR(50) NOT NULL) ENGINE=InnoDB",
+    `CREATE TABLE pkg_sip (id INT PRIMARY KEY AUTO_INCREMENT, id_user INT NOT NULL, name VARCHAR(80) NOT NULL UNIQUE, accountcode VARCHAR(30) NOT NULL, defaultuser VARCHAR(80) NOT NULL, secret VARCHAR(80) NOT NULL, callerid VARCHAR(80) NULL, id_trunk_group INT NULL, disallow VARCHAR(100) NULL, allow VARCHAR(100) NULL, host VARCHAR(31) NOT NULL DEFAULT 'dynamic', videosupport VARCHAR(5) NULL, nat VARCHAR(50) NULL, directmedia VARCHAR(10) NULL, qualify VARCHAR(5) NULL, context VARCHAR(80) NOT NULL DEFAULT 'billing', dtmfmode VARCHAR(20) NULL, insecure VARCHAR(20) NULL, type VARCHAR(10) NULL, allowtransfer VARCHAR(5) NULL, ringfalse INT NULL, calllimit INT NULL, record_call INT NULL, techprefix INT NULL) ENGINE=InnoDB`,
     `CREATE TABLE pkg_did (id INT PRIMARY KEY AUTO_INCREMENT, id_user INT NULL, activated INT NOT NULL DEFAULT 1, reserved TINYINT NULL DEFAULT 0, did CHAR(50) NOT NULL UNIQUE) ENGINE=InnoDB`,
     `CREATE TABLE pkg_did_destination (id INT PRIMARY KEY AUTO_INCREMENT, id_user INT NOT NULL, id_ivr INT NULL, id_sip INT NULL, id_queue INT NULL, id_did INT NOT NULL, destination VARCHAR(120) NOT NULL, context TEXT NULL, priority INT NOT NULL DEFAULT 0, activated INT NOT NULL DEFAULT 1, voip_call INT NULL DEFAULT 0) ENGINE=InnoDB`,
     `CREATE TABLE pkg_did_use (id INT PRIMARY KEY AUTO_INCREMENT, id_user INT NULL, id_did INT NULL, reservationdate TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP, releasedate TIMESTAMP NOT NULL DEFAULT '0000-00-00 00:00:00', status INT NULL DEFAULT 0, month_payed INT NULL DEFAULT 0) ENGINE=InnoDB`,
+    "INSERT INTO pkg_trunk_group (id, name) VALUES (7, 'SAIDA-PADRAO'), (8, 'OUTRO')",
     "INSERT INTO pkg_user (id, username, credit) VALUES (1, 'demo', 12.5), (2, 'outro', 3)",
     "INSERT INTO pkg_did (id, id_user, activated, reserved, did) VALUES (1, NULL, 0, 0, '551100000001'), (2, NULL, 1, 0, '551100000002'), (3, 1, 1, 1, '551100000003'), (4, NULL, 1, 0, '551100000004')",
     "INSERT INTO pkg_sip (id, id_user, name, accountcode, defaultuser, secret) VALUES (1, 2, '551100000004', 'outro', '551100000004', 'x')",
@@ -61,6 +63,22 @@ describe.skipIf(!url)("configurar no MySQL real", () => {
             defaultuser: "551100000001",
             secret: done.sip?.secret,
             host: "dynamic",
+            id_trunk_group: 7,
+            disallow: "all",
+            allow: "g729,gsm,opus,alaw,ulaw",
+            videosupport: "yes",
+            nat: "force_rport,comedia",
+            directmedia: "no",
+            qualify: "yes",
+            context: "billing",
+            dtmfmode: "RFC2833",
+            insecure: "no",
+            type: "friend",
+            allowtransfer: "no",
+            ringfalse: 0,
+            calllimit: 0,
+            record_call: 0,
+            techprefix: 0,
         })
         const [did] = await admin`SELECT * FROM pkg_did WHERE id = 1`
         expect(did).toMatchObject({ id_user: 1, reserved: 1, activated: 1 })
@@ -70,8 +88,9 @@ describe.skipIf(!url)("configurar no MySQL real", () => {
             await admin`SELECT * FROM pkg_did_destination WHERE id_did = 1`
         expect(dest).toMatchObject({
             id_user: 1,
-            id_sip: account?.id,
-            voip_call: 1,
+            id_sip: null,
+            voip_call: 10,
+            context: "exten => _X.,1,Dial(SIP/551100000001/${EXTEN})",
             activated: 1,
         })
         // Saldo do cliente intacto
@@ -117,6 +136,29 @@ describe.skipIf(!url)("configurar no MySQL real", () => {
         expect(did).toMatchObject({ id_user: null, reserved: 0 })
         expect((await admin`SELECT id FROM pkg_did_destination`).length).toBe(0)
         expect((await admin`SELECT id FROM pkg_did_use`).length).toBe(0)
+    })
+
+    test("coluna ausente em pkg_sip recusa sem gravar nada", async () => {
+        const { target } = await ready("551100000001")
+        await admin.unsafe("ALTER TABLE pkg_sip DROP COLUMN techprefix")
+        await expect(
+            provisioner.run(target, 1, { kind: "sip" }, "551100000001"),
+        ).rejects.toThrow("techprefix")
+        expect(await admin`SELECT id_user FROM pkg_did WHERE id = 1`).toEqual([
+            { id_user: null },
+        ])
+    })
+
+    test("grupo de tronco ausente recusa sem gravar nada", async () => {
+        const { target } = await ready("551100000001")
+        await admin.unsafe("DELETE FROM pkg_trunk_group WHERE id = 7")
+        await expect(
+            provisioner.run(target, 1, { kind: "sip" }, "551100000001"),
+        ).rejects.toThrow("SAIDA-PADRAO")
+        expect(
+            (await admin`SELECT id FROM pkg_sip WHERE name = '551100000001'`)
+                .length,
+        ).toBe(0)
     })
 
     test("falha no meio desfaz a conta SIP criada", async () => {

@@ -11,8 +11,9 @@ O `/configurar` vincula um DID livre a uma empresa e cria o destino (conta SIP o
 ## Consequences
 
 - Grants novos: `INSERT` por coluna em `pkg_sip`, `pkg_did_destination` e `pkg_did_use` (README).
-- A conta SIP nasce com só as colunas que a tela do Magnus preenche à mão; o resto vem do default da tabela. Pode divergir de uma conta criada pela tela: conferir em produção antes do uso.
+- A conta SIP nasce com o padrão fixo da equipe (`SIP_DEFAULTS`: codecs, NAT, qualify, contexto, DTMF, tipo, grupo de tronco `SAIDA-PADRAO`), igual às abas Geral, NAT e Adicional da tela do Magnus; o resto vem do default da tabela. O bot confere as colunas em `information_schema` antes de gravar e recusa se faltar alguma. Os nomes das colunas vieram da tela, não de um `SHOW CREATE TABLE`: conferir em produção antes do uso. Mudar o padrão exige mudar o código e o `GRANT`.
 - O bot não cobra a mensalidade do DID nem mexe no saldo: `month_payed` nasce 0.
+- Destino de conta SIP grava `voip_call = 10` (Contexto) com `exten => _X.,1,Dial(SIP/<conta>/${EXTEN})`, o formato que a equipe já usa na tela do Magnus. Por isso o `/numero` e o `/inativar`, que só reconhecem destino tipo Conta SIP (`voip_call = 1`), não mostram nem apagam a conta SIP desses DIDs.
 - Destino por IP grava `voip_call = 11` e o IPv4 em `destination`, como o `describeDestination` lê. Formato com porta não é aceito.
 - O Asterisk não é recarregado pelo bot: assume-se que o Magnus enxerga a conta SIP nova direto do banco. Se não enxergar, a conta existe mas não registra até o Magnus regenerar a configuração.
 - Conta SIP de outra empresa com o mesmo nome é recusada e nada é gravado (transação).
