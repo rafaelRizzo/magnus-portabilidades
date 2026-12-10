@@ -161,8 +161,11 @@ mysql -uroot -p -e "CREATE USER 'portab'@'localhost' IDENTIFIED BY '$SENHA';
 GRANT SELECT ON mbilling.pkg_did TO 'portab'@'localhost';
 GRANT SELECT ON mbilling.pkg_did_destination TO 'portab'@'localhost';
 GRANT SELECT ON mbilling.pkg_user TO 'portab'@'localhost';
-GRANT SELECT ON mbilling.pkg_sip TO 'portab'@'localhost';"
+GRANT SELECT ON mbilling.pkg_sip TO 'portab'@'localhost';
+GRANT SELECT (host, status) ON mbilling.pkg_trunk TO 'portab'@'localhost';"
 ```
+
+O grant em `pkg_trunk` é o que permite ler o domínio dos trunks (veja *Trunk por domínio* nas limitações). Sem ele o serviço loga `Falha ao ler hosts dos trunks` e usa só o `sip show peers`.
 
 ### Grants extras para o /inativar e o /ativar
 
@@ -305,7 +308,8 @@ Sem o systemd: `nohup bun src/index.ts > /tmp/portab.log 2>&1 &`, acompanhe com 
 
 - Captura só **UDP**. SIP sobre TCP ou TLS não é visto.
 - Testado com **Asterisk 13 e `chan_sip`**. Outro stack SIP pode mudar o formato lido.
-- **Trunk por domínio** só é coberto com `MAGNUS_DB_URL` configurada, e só pelos IPs que o DNS devolve (registros A). Sem o banco, vale só o `sip show peers`. Se a leitura do banco ou o DNS falhar, o erro vai para o log e a lista do `sip show peers` continua valendo.
+- **Trunk por domínio** só é coberto com `MAGNUS_DB_URL` configurada, e só pelos IPs que o DNS devolve (registros A). Sem o banco, vale só o `sip show peers`. Se a leitura do banco ou o DNS falhar, o erro vai para o log e o bot mantém o último IP conhecido de cada host, além da lista do `sip show peers`.
+- **INVITE de IP ainda desconhecido** dispara uma releitura imediata das operadoras (banco + DNS), no máximo uma a cada 15 s e uma por IP a cada 10 min, e fica guardado por 3 minutos (máx. 2000) para ser reavaliado. Se o IP entrar na lista nesse prazo, a ligação é contada como se tivesse chegado agora, em segundos e não em até 60 s.
 - **Ramal com IP fixo** também aparece no `sip show peers` e entra na lista de operadoras. Ramal dinâmico é ignorado.
 - O estado fica **só em memória**: reiniciar o serviço apaga a janela de 30 minutos.
 - O nome dos tipos de destino (`voip_call`) segue a tela do Magnus. Tipos que não aparecem na instalação (3, 4, 5, 6, 8 e 9) mostram `tipo N`.
@@ -318,6 +322,7 @@ src/
   tcpdump.ts    captura de INVITEs
   parse.ts      lê a saída do tcpdump
   ingest.ts     filtro de operadora + chave do número + buffer
+  refresher.ts  releitura periódica e sob demanda, com limite
   carriers.ts   operadoras lidas do `sip show peers` + hosts de trunk resolvidos por DNS
   number.ts     chave DDD + últimos 8 dígitos
   buffer.ts     janela em memória e espera por INVITE novo

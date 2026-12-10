@@ -83,3 +83,50 @@ describe("createCarriers com falha ao ler hosts", () => {
         expect(carriers.has("192.0.2.10")).toBe(true)
     })
 })
+
+describe("createCarriers com DNS instável", () => {
+    test("host que falha mantém o último IP conhecido", async () => {
+        let fail = false
+        const carriers = createCarriers(
+            async () => PEERS,
+            async () => ["op.example.com"],
+            async () => {
+                if (fail) throw new Error("timeout")
+                return ["192.0.2.50"]
+            },
+        )
+        await carriers.refresh()
+        fail = true
+        await carriers.refresh()
+        expect(carriers.has("192.0.2.50")).toBe(true)
+    })
+
+    test("banco fora mantém os IPs dos hosts anteriores", async () => {
+        let down = false
+        const carriers = createCarriers(
+            async () => PEERS,
+            async () => {
+                if (down) throw new Error("db fora")
+                return ["op.example.com"]
+            },
+            async () => ["192.0.2.50"],
+        )
+        await carriers.refresh()
+        down = true
+        await carriers.refresh()
+        expect(carriers.has("192.0.2.50")).toBe(true)
+    })
+
+    test("host removido do banco deixa de valer", async () => {
+        let hosts = ["op.example.com"]
+        const carriers = createCarriers(
+            async () => PEERS,
+            async () => hosts,
+            async () => ["192.0.2.50"],
+        )
+        await carriers.refresh()
+        hosts = []
+        await carriers.refresh()
+        expect(carriers.has("192.0.2.50")).toBe(false)
+    })
+})

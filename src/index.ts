@@ -6,6 +6,7 @@ import { env } from "./env"
 import { createInactivator } from "./inactivate"
 import { createIngest } from "./ingest"
 import { createMagnus, createTrunkHosts } from "./magnus"
+import { createRefresher } from "./refresher"
 import { buildServer } from "./server"
 import { startCapture } from "./tcpdump"
 
@@ -22,18 +23,17 @@ const carriers = createCarriers(
     env.MAGNUS_DB_URL ? createTrunkHosts(env.MAGNUS_DB_URL) : undefined,
 )
 await carriers.refresh()
-setInterval(() => {
-    carriers
-        .refresh()
-        .catch((error) =>
-            console.error(
-                "Falha ao reler as operadoras, mantendo a lista anterior:",
-                error,
-            ),
-        )
-}, 60_000)
+// ingest e refresher se referenciam: o recheck só roda depois da releitura, quando ingest já existe
+const refresher = createRefresher({
+    refresh: () => carriers.refresh(),
+    onDone: () => ingest.recheck(),
+})
+const ingest = createIngest(buffer, carriers, (ip) =>
+    refresher.notifyUnknown(ip),
+)
+setInterval(() => void refresher.run(), 60_000)
 
-const capture = startCapture(env.SERVER_IP, createIngest(buffer, carriers))
+const capture = startCapture(env.SERVER_IP, ingest)
 // Sem captura o serviço fica cego: sai para o systemd reiniciar
 capture.exited.then((code) => {
     console.error(`tcpdump encerrou com código ${code}`)
