@@ -191,13 +191,14 @@ GRANT SELECT ON `mbilling`.`pkg_user`
 GRANT SELECT, DELETE ON `mbilling`.`pkg_sip`
 ```
 
-O `/configurar` precisa de três `INSERT` e de um `SELECT` (o `UPDATE (id_user, reserved, activated)` em `pkg_did` e os `SELECT` já existem acima):
+O `/configurar` precisa de quatro `INSERT` e de um `SELECT` (o `UPDATE (id_user, reserved, activated)` em `pkg_did` e os `SELECT` já existem acima):
 
 ```bash
 mysql -uroot -p -e "GRANT INSERT (id_user, name, accountcode, defaultuser, secret, callerid, id_trunk_group, disallow, allow, host, videosupport, nat, directmedia, qualify, context, dtmfmode, insecure, type, allowtransfer, ringfalse, calllimit, record_call, techprefix) ON mbilling.pkg_sip TO 'portab'@'localhost';
 GRANT SELECT (id, name) ON mbilling.pkg_trunk_group TO 'portab'@'localhost';
 GRANT INSERT (id_user, id_did, voip_call, destination, context, priority, activated) ON mbilling.pkg_did_destination TO 'portab'@'localhost';
-GRANT INSERT (id_user, id_did, reservationdate, status, month_payed) ON mbilling.pkg_did_use TO 'portab'@'localhost';"
+GRANT INSERT (id_user, id_did, reservationdate, status, month_payed) ON mbilling.pkg_did_use TO 'portab'@'localhost';
+GRANT INSERT (did, activated, reserved) ON mbilling.pkg_did TO 'portab'@'localhost';"
 ```
 
 Antes de usar em produção, crie uma conta SIP pela tela do Magnus e compare com a que o bot cria (`SELECT * FROM pkg_sip WHERE name = '...'`): o bot grava o padrão fixo (codecs `g729,gsm,opus,alaw,ulaw`, NAT `force_rport,comedia`, qualify, grupo de tronco `SAIDA-PADRAO`, contexto `billing`, DTMF `RFC2833`, tipo `friend`, entre outros, definidos em `SIP_DEFAULTS` no `src/provision.ts`) e o resto vem do default da tabela. Se alguma dessas colunas não existir em `pkg_sip`, o bot recusa e informa quais faltam, sem gravar nada. Confira também que o Asterisk enxerga a conta nova (`asterisk -rx "sip show peers"`).
@@ -227,15 +228,16 @@ Aceita o número com ou sem `55`. Para liberar e inativar, ou ativar, um DID (qu
 /ativar 551133334444 reativado a pedido do cliente
 ```
 
-Para configurar um DID livre (o bot não cria DID nem empresa):
+Para configurar um DID (o bot cria o DID se o número ainda não existir, mas nunca cria empresa):
 
 ```
-/configurar did:551133334444 empresa:<escolha na lista> destino:<Conta SIP ou IP>
+/configurar did:<escolha na lista ou digite> empresa:<escolha na lista> destino:<Conta SIP ou IP>
 ```
 
+- **did**: o autocomplete lista os DIDs **livres** (sem dono e não reservados, no formato `55` + DDD + número). Digitar filtra. Um número válido que não existe no Magnus aparece como *➕ Criar DID ...*: o bot cria o DID (livre e ativo) já ligado à empresa, e o botão de confirmação avisa que ele será criado.
 - **empresa**: só as **ativas** que já existem no Magnus (autocomplete por usuário, nome ou empresa; a lista mostra só as 24 primeiras, digite para filtrar).
 - **destino**: a primeira opção é *Conta SIP 55DDDnúmero* (usa se existir e for da mesma empresa, senão cria com senha aleatória). Depois vêm as contas SIP já existentes da empresa escolhida (digite para filtrar). Para IP, digite um IPv4 (ex: `192.0.2.10`) e escolha a opção `IP ...`; vira o tipo *Multiplos IPs*.
-- Depois do botão de confirmação, liga o DID à empresa, reserva e ativa, abre o uso e grava o destino, tudo numa transação. DID com dono ou reservado é recusado: use o `/inativar` antes.
+- Depois do botão de confirmação, liga o DID à empresa, reserva e ativa, abre o uso e grava o destino, tudo numa transação. DID que já tem dono ou está reservado é recusado: use o `/inativar` antes.
 - O destino de conta SIP é gravado como o Magnus faz: tipo **Contexto** com `exten => _X.,1,Dial(SIP/55DDDnúmero/${EXTEN})`.
 - A senha da conta nova não aparece no canal nem no log: chega numa mensagem efêmera, só para quem configurou.
 

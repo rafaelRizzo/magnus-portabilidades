@@ -57,7 +57,7 @@ Ligar o flag ativo de um DID inativo. Não reserva, não devolve dono nem destin
 _Avoid_: reativar, restaurar
 
 **Configurar**:
-Ligar um DID livre a uma empresa existente, reservá-lo e ativá-lo, e criar o destino (Conta SIP com o nome do próprio número, ou IP). Nunca cria DID nem empresa.
+Ligar um DID livre a uma empresa existente, reservá-lo e ativá-lo, e criar o destino (Conta SIP com o nome do próprio número, ou IP). Cria o DID se o número ainda não existe no Magnus, mas nunca cria empresa.
 _Avoid_: provisionar, cadastrar
 
 **Destino**:
