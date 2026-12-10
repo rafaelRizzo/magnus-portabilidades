@@ -226,7 +226,7 @@ export const startBot = async (config: BotConfig, buffer: InviteBuffer) => {
                                   {
                                       name: "did",
                                       description:
-                                          "DID livre da lista, ou 55 + DDD + número para criar um novo",
+                                          "Digite o número para filtrar (a lista mostra só os 24 primeiros). Número novo: 55 + DDD + número",
                                       type: ApplicationCommandOptionType.String as const,
                                       required: true,
                                       autocomplete: true,

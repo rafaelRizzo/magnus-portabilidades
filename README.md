@@ -234,7 +234,7 @@ Para configurar um DID (o bot cria o DID se o número ainda não existir, mas nu
 /configurar did:<escolha na lista ou digite> empresa:<escolha na lista> destino:<Conta SIP ou IP>
 ```
 
-- **did**: o autocomplete lista os DIDs **livres** (sem dono e não reservados, no formato `55` + DDD + número). Digitar filtra. Um número válido que não existe no Magnus aparece como *➕ Criar DID ...*: o bot cria o DID (livre e ativo) já ligado à empresa, e o botão de confirmação avisa que ele será criado.
+- **did**: o autocomplete lista os DIDs **livres** (sem dono e não reservados, no formato `55` + DDD + número, ou 0800 como `55800` + 7 dígitos). Digitar filtra. Um número válido que não existe no Magnus aparece como *➕ Criar DID ...*: o bot cria o DID (livre e ativo) já ligado à empresa, e o botão de confirmação avisa que ele será criado.
 - **empresa**: só as **ativas** que já existem no Magnus (autocomplete por usuário, nome ou empresa; a lista mostra só as 24 primeiras, digite para filtrar).
 - **destino**: a primeira opção é *Conta SIP 55DDDnúmero* (usa se existir e for da mesma empresa, senão cria com senha aleatória). Depois vêm as contas SIP já existentes da empresa escolhida (digite para filtrar). Para IP, digite um IPv4 (ex: `192.0.2.10`) e escolha a opção `IP ...`; vira o tipo *Multiplos IPs*.
 - Depois do botão de confirmação, liga o DID à empresa, reserva e ativa, abre o uso e grava o destino, tudo numa transação. DID que já tem dono ou está reservado é recusado: use o `/inativar` antes.

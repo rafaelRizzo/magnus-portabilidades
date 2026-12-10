@@ -32,9 +32,12 @@ export type Destination =
 const SECRET_ALPHABET =
     "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789"
 
-// 55 + DDD + número (10 ou 11 dígitos): 12 ou 13 dígitos no total, só 0-9. É o próprio nome da conta SIP.
+// DID aceito no /configurar, e que é o nome da conta SIP: 55 + DDD + número (12 ou 13 dígitos) ou 0800 como 55 + 800 + 7 dígitos (12).
+// Mesmo padrão no JS e no REGEXP do MySQL (só [0-9], grupo e alternância).
+export const DID_PATTERN = "^55([1-9][0-9][2-9][0-9]{7,8}|800[0-9]{7})$"
+const DID_REGEX = new RegExp(DID_PATTERN)
 export const parseConfigureDid = (raw: string) =>
-    /^55[1-9]\d[2-9]\d{7,8}$/.test(raw) ? raw : null
+    DID_REGEX.test(raw) ? raw : null
 
 // Valor do autocomplete: `id:N` empresa existente. Texto solto vira busca exata na hora de enviar. O bot não cria empresa.
 export const parseCompany = (raw: string): CompanyChoice | null => {

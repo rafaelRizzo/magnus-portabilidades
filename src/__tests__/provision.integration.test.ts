@@ -205,11 +205,12 @@ describe.skipIf(!url)("configurar no MySQL real", () => {
     })
 
     test("lista só DIDs livres no formato 55 + DDD + número, filtrando pelo texto", async () => {
-        // Os DIDs do schema têm número começando em 0 (fora do formato): não entram na lista
-        await admin`INSERT INTO pkg_did (did, id_user, reserved) VALUES ('551133330001', NULL, 0), ('551133330002', NULL, 0), ('551133330003', 1, 1), ('5508004741717', NULL, 0), ('1133330009', NULL, 0)`
+        // Os DIDs do schema têm número começando em 0 (fora do formato) e o 0800 com 0 (13 dígitos) também não entra: só 55800 + 7 dígitos
+        await admin`INSERT INTO pkg_did (did, id_user, reserved) VALUES ('551133330001', NULL, 0), ('551133330002', NULL, 0), ('551133330003', 1, 1), ('5508004741717', NULL, 0), ('558004741717', NULL, 0), ('1133330009', NULL, 0)`
         expect(await provisioner.freeDids("", 24)).toEqual([
             "551133330001",
             "551133330002",
+            "558004741717",
         ])
         expect(await provisioner.freeDids("0002", 24)).toEqual(["551133330002"])
         expect(await provisioner.freeDids("55 11-3333", 1)).toEqual([
@@ -240,6 +241,27 @@ describe.skipIf(!url)("configurar no MySQL real", () => {
         const [dest] =
             await admin`SELECT * FROM pkg_did_destination WHERE id_did = ${did?.id}`
         expect(dest).toMatchObject({ voip_call: 11, destination: "192.0.2.10" })
+    })
+
+    test("0800: cria como 55800 + 7 dígitos e reconhece o DID guardado com o 0", async () => {
+        const novo = await provisioner.preview("558004741717")
+        if (novo.kind !== "new") throw new Error(novo.kind)
+        const done = await provisioner.run(
+            novo.target,
+            1,
+            { kind: "sip" },
+            "558004741717",
+        )
+        expect(done).toMatchObject({ did: "558004741717", didCreated: true })
+        expect(done.sip).toMatchObject({ name: "558004741717", created: true })
+
+        // Guardado como 5508007311900 no Magnus: digitar 558007311900 acha o mesmo DID, sem criar outro
+        await admin`INSERT INTO pkg_did (did) VALUES ('5508007311900')`
+        const existente = await provisioner.preview("558007311900")
+        expect(existente).toMatchObject({
+            kind: "ready",
+            target: { did: "5508007311900" },
+        })
     })
 
     test("DID que já existe livre é reaproveitado, sem criar outro", async () => {
