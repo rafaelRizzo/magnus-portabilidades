@@ -1,7 +1,7 @@
 // Escrita do /configurar no MySQL do Magnus: vincula um DID livre a uma empresa e cria o destino (conta SIP ou IP).
 // Tudo numa transação, por id, com o DID e a empresa travados (FOR UPDATE). Não cria DID nem empresa.
 import { SQL } from "bun"
-import { type Destination, generateSecret } from "./configure"
+import { type Destination, generateSecret, sipContext } from "./configure"
 import type { Db } from "./inactivate"
 import { numberKey } from "./number"
 
@@ -23,6 +23,44 @@ export type Provisioned = {
     destination: Destination
     // secret só existe quando a conta SIP foi criada agora
     sip?: { name: string; created: boolean; secret?: string }
+}
+
+// Padrão da conta SIP criada pelo bot, igual ao da tela do Magnus (abas Geral, NAT e Adicional). Os nomes são as colunas de pkg_sip.
+// shortcut: nomes de coluna conferidos pelo bot no banco antes de gravar (veja missingColumns), mas não verificados contra o Magnus real.
+export const SIP_TRUNK_GROUP = "SAIDA-PADRAO"
+export const SIP_DEFAULTS = {
+    disallow: "all",
+    allow: "g729,gsm,opus,alaw,ulaw",
+    host: "dynamic",
+    videosupport: "yes",
+    nat: "force_rport,comedia",
+    directmedia: "no",
+    qualify: "yes",
+    context: "billing",
+    dtmfmode: "RFC2833",
+    insecure: "no",
+    type: "friend",
+    allowtransfer: "no",
+    ringfalse: 0,
+    calllimit: 0,
+    record_call: 0,
+    techprefix: 0,
+} as const
+
+// Colunas que o bot grava em pkg_sip, na ordem do INSERT (e do GRANT no README)
+export const SIP_COLUMNS = [
+    "id_user",
+    "name",
+    "accountcode",
+    "defaultuser",
+    "secret",
+    "callerid",
+    "id_trunk_group",
+    ...Object.keys(SIP_DEFAULTS),
+]
+
+type Tx = Db & {
+    unsafe: (query: string, params: unknown[]) => Promise<unknown>
 }
 
 const toId = (value: unknown) => (value == null ? null : Number(value))
@@ -106,7 +144,6 @@ export const buildProvisioner = (db: Db) => {
                 const username = String(company.username)
 
                 let sip: Provisioned["sip"]
-                let sipId: number | null = null
                 if (destination.kind === "sip") {
                     const [existing] = await tx`
                         SELECT id, id_user FROM pkg_sip WHERE name = ${sipName} LIMIT 1 FOR UPDATE`
@@ -117,22 +154,48 @@ export const buildProvisioner = (db: Db) => {
                                 `Já existe uma conta SIP ${sipName} de outra empresa. Nada foi alterado.`,
                             )
                         }
-                        sipId = Number(existing.id)
                         sip = { name: sipName, created: false }
                     } else {
                         const secret = generateSecret()
-                        // shortcut: só as colunas que a tela do Magnus preenche à mão, o resto vem do default da tabela. Conferir com uma conta criada pela tela.
-                        await tx`
-                            INSERT INTO pkg_sip (id_user, name, accountcode, defaultuser, secret, callerid, host, context)
-                            VALUES (${companyId}, ${sipName}, ${username}, ${sipName}, ${secret}, ${sipName}, 'dynamic', 'billing')`
-                        const [created] = await tx`
-                            SELECT id FROM pkg_sip WHERE name = ${sipName} AND id_user = ${companyId} LIMIT 1`
-                        if (!created) {
+                        // Confere o schema antes: coluna que não existe aqui desfaz tudo em vez de criar conta fora do padrão
+                        const columns = await tx`
+                            SELECT COLUMN_NAME FROM information_schema.COLUMNS
+                            WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'pkg_sip'`
+                        const present = new Set(
+                            columns.map((c) =>
+                                String(c.COLUMN_NAME).toLowerCase(),
+                            ),
+                        )
+                        const missing = SIP_COLUMNS.filter(
+                            (c) => !present.has(c),
+                        )
+                        if (missing.length) {
                             throw new ProvisionError(
-                                "Não foi possível criar a conta SIP. Nada foi alterado.",
+                                `Colunas ausentes em pkg_sip: ${missing.join(", ")}. Nada foi alterado.`,
                             )
                         }
-                        sipId = Number(created.id)
+                        const [group] = await tx`
+                            SELECT id FROM pkg_trunk_group WHERE name = ${SIP_TRUNK_GROUP} LIMIT 1`
+                        if (!group) {
+                            throw new ProvisionError(
+                                `Grupo de tronco ${SIP_TRUNK_GROUP} não encontrado. Nada foi alterado.`,
+                            )
+                        }
+                        const values = [
+                            companyId,
+                            sipName,
+                            username,
+                            sipName,
+                            secret,
+                            sipName,
+                            Number(group.id),
+                            ...Object.values(SIP_DEFAULTS),
+                        ]
+                        // Nomes de coluna vêm de constantes do código, nunca de entrada do usuário
+                        await (tx as unknown as Tx).unsafe(
+                            `INSERT INTO pkg_sip (${SIP_COLUMNS.join(", ")}) VALUES (${SIP_COLUMNS.map(() => "?").join(", ")})`,
+                            values,
+                        )
                         sip = { name: sipName, created: true, secret }
                     }
                 }
@@ -148,10 +211,10 @@ export const buildProvisioner = (db: Db) => {
                 await tx`
                     INSERT INTO pkg_did_use (id_user, id_did, reservationdate, status, month_payed)
                     VALUES (${companyId}, ${target.id}, NOW(), 1, 0)`
-                // voip_call 1 = Conta SIP (id_sip), 11 = IP (destination), como o describeDestination lê
+                // voip_call 10 = Contexto (Dial da conta SIP), 11 = IP (destination), como o describeDestination lê
                 await tx`
-                    INSERT INTO pkg_did_destination (id_user, id_did, id_sip, voip_call, destination, priority, activated)
-                    VALUES (${companyId}, ${target.id}, ${sipId}, ${destination.kind === "sip" ? 1 : 11}, ${destination.kind === "ip" ? destination.ip : ""}, 0, 1)`
+                    INSERT INTO pkg_did_destination (id_user, id_did, voip_call, destination, context, priority, activated)
+                    VALUES (${companyId}, ${target.id}, ${destination.kind === "sip" ? 10 : 11}, ${destination.kind === "ip" ? destination.ip : ""}, ${destination.kind === "sip" ? sipContext(sipName) : null}, 0, 1)`
 
                 return {
                     did: target.did,

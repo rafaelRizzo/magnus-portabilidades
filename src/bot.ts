@@ -35,6 +35,7 @@ import {
     describeInactivationPreview,
     describeInvite,
     describeLogin,
+    describeNewLogin,
     inviteColor,
 } from "./format"
 import {
@@ -827,14 +828,6 @@ export const startBot = async (config: BotConfig, buffer: InviteBuffer) => {
             .addTextDisplayComponents(
                 text(describeConfigured(done, interaction.user.id, Date.now())),
             )
-        const key = numberKey(done.did)
-        if (done.sip && key) {
-            container.addActionRowComponents(
-                new ActionRowBuilder<ButtonBuilder>().addComponents(
-                    copyButton(key, 0),
-                ),
-            )
-        }
         await click
             .editReply({
                 components: [container],
@@ -846,6 +839,20 @@ export const startBot = async (config: BotConfig, buffer: InviteBuffer) => {
                     error,
                 ),
             )
+        // Conta nova: a senha só existe agora, então vai numa mensagem efêmera, só para quem configurou
+        if (done.sip?.secret) {
+            await click
+                .followUp({
+                    content: `\`\`\`\n${describeNewLogin(done.did, done.sip.name, done.sip.secret, config.sipHost)}\n\`\`\`\n-# Só aparece agora. Se perder, veja a senha na tela do Magnus.`,
+                    flags: MessageFlags.Ephemeral,
+                })
+                .catch((error) =>
+                    console.error(
+                        "Falha ao enviar a senha da conta SIP:",
+                        error,
+                    ),
+                )
+        }
     }
 
     // O segredo não viaja no custom_id (visível ao cliente): relê do Magnus e responde só a quem clicou

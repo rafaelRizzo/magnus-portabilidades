@@ -108,6 +108,20 @@ export const describeCredentials = (
         `Host: ${host}`,
     ].join("\n")
 
+// Dados da conta SIP recém-criada pelo /configurar, só na resposta efêmera
+export const describeNewLogin = (
+    did: string,
+    username: string,
+    secret: string,
+    host: string,
+) =>
+    [
+        `Dados da linha: ${did}`,
+        `Usuário: ${username}`,
+        `Senha: ${secret}`,
+        `Host: ${host}`,
+    ].join("\n")
+
 const describeState = (target: Target) =>
     `${target.activated ? "Ativo" : "Inativo"}, ${target.reserved ? "reservado" : "não reservado"}`
 
@@ -212,7 +226,7 @@ export const describeConfigurePreview = (plan: {
         `-# Vai ligar o DID à empresa, reservar${plan.activate ? ", ativar" : ""} e criar o destino. O bot não desfaz: para desfazer, use o /inativar.`,
     ].join("\n")
 
-// Resultado que fica no canal. A senha nunca aparece: vai só pelo botão Copiar dados.
+// Resultado que fica no canal. A senha nunca aparece aqui: vai numa mensagem efêmera.
 export const describeConfigured = (
     done: {
         did: string
@@ -232,7 +246,7 @@ export const describeConfigured = (
             "Destino",
             done.destination.kind === "ip"
                 ? `IP ${escapeMarkdown(done.destination.ip)}`
-                : `Conta SIP ${escapeMarkdown(done.sip?.name ?? "")} (${done.sip?.created ? "criada agora" : "já existia"})`,
+                : `Contexto, Dial da conta SIP ${escapeMarkdown(done.sip?.name ?? "")} (${done.sip?.created ? "criada agora" : "já existia"})`,
         ),
         `-# <t:${ts}:F> (<t:${ts}:R>)`,
     ].join("\n")

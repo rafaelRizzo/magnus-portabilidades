@@ -191,15 +191,16 @@ GRANT SELECT ON `mbilling`.`pkg_user`
 GRANT SELECT, DELETE ON `mbilling`.`pkg_sip`
 ```
 
-O `/configurar` precisa de mais três `INSERT` (o `UPDATE (id_user, reserved, activated)` em `pkg_did` e os `SELECT` já existem acima):
+O `/configurar` precisa de três `INSERT` e de um `SELECT` (o `UPDATE (id_user, reserved, activated)` em `pkg_did` e os `SELECT` já existem acima):
 
 ```bash
-mysql -uroot -p -e "GRANT INSERT (id_user, name, accountcode, defaultuser, secret, callerid, host, context) ON mbilling.pkg_sip TO 'portab'@'localhost';
-GRANT INSERT (id_user, id_did, id_sip, voip_call, destination, priority, activated) ON mbilling.pkg_did_destination TO 'portab'@'localhost';
+mysql -uroot -p -e "GRANT INSERT (id_user, name, accountcode, defaultuser, secret, callerid, id_trunk_group, disallow, allow, host, videosupport, nat, directmedia, qualify, context, dtmfmode, insecure, type, allowtransfer, ringfalse, calllimit, record_call, techprefix) ON mbilling.pkg_sip TO 'portab'@'localhost';
+GRANT SELECT (id, name) ON mbilling.pkg_trunk_group TO 'portab'@'localhost';
+GRANT INSERT (id_user, id_did, voip_call, destination, context, priority, activated) ON mbilling.pkg_did_destination TO 'portab'@'localhost';
 GRANT INSERT (id_user, id_did, reservationdate, status, month_payed) ON mbilling.pkg_did_use TO 'portab'@'localhost';"
 ```
 
-Antes de usar em produção, crie uma conta SIP pela tela do Magnus e compare com a que o bot cria (`SELECT * FROM pkg_sip WHERE name = '...'`): o bot preenche só as colunas acima e o resto vem do default da tabela. Confira também que o Asterisk enxerga a conta nova (`asterisk -rx "sip show peers"`).
+Antes de usar em produção, crie uma conta SIP pela tela do Magnus e compare com a que o bot cria (`SELECT * FROM pkg_sip WHERE name = '...'`): o bot grava o padrão fixo (codecs `g729,gsm,opus,alaw,ulaw`, NAT `force_rport,comedia`, qualify, grupo de tronco `SAIDA-PADRAO`, contexto `billing`, DTMF `RFC2833`, tipo `friend`, entre outros, definidos em `SIP_DEFAULTS` no `src/provision.ts`) e o resto vem do default da tabela. Se alguma dessas colunas não existir em `pkg_sip`, o bot recusa e informa quais faltam, sem gravar nada. Confira também que o Asterisk enxerga a conta nova (`asterisk -rx "sip show peers"`).
 
 Faltando algum `SELECT`, o `/inativar` responde "Erro ao inativar" (e o `/ativar`, "Erro ao ativar") e o log do serviço mostra `SELECT command denied`.
 
@@ -235,7 +236,8 @@ Para configurar um DID livre (o bot não cria DID nem empresa):
 - **empresa**: só as que já existem no Magnus (autocomplete por usuário, nome ou empresa).
 - **destino**: *Conta SIP* usa a conta chamada `55DDDnúmero` se existir (e for da mesma empresa) ou cria uma com senha aleatória. Ou um IPv4.
 - Depois do botão de confirmação, liga o DID à empresa, reserva e ativa, abre o uso e grava o destino, tudo numa transação. DID com dono ou reservado é recusado: use o `/inativar` antes.
-- A senha da conta nova não aparece no canal nem no log: use o botão *Copiar dados*.
+- O destino de conta SIP é gravado como o Magnus faz: tipo **Contexto** com `exten => _X.,1,Dial(SIP/55DDDnúmero/${EXTEN})`.
+- A senha da conta nova não aparece no canal nem no log: chega numa mensagem efêmera, só para quem configurou.
 
 Também há uma API local, só em `127.0.0.1`:
 

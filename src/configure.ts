@@ -39,6 +39,10 @@ export const parseDestination = (raw: string): Destination | null => {
     return isIPv4(ip) ? { kind: "ip", ip } : null
 }
 
+// Destino de conta SIP no Magnus: tipo Contexto com o Dial da conta, como a tela do Magnus grava
+export const sipContext = (name: string) =>
+    `exten => _X.,1,Dial(SIP/${name}/\${EXTEN})`
+
 // 16 caracteres sem símbolos nem letras confundíveis (0/O, 1/l/I), para ditar ou colar sem erro
 export const generateSecret = (length = 16) => {
     // Descarta bytes acima do maior múltiplo do alfabeto: sem viés no sorteio
