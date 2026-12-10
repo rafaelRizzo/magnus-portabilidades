@@ -144,3 +144,17 @@ export const createMagnus = (url: string): MagnusLookup => {
         }
     }
 }
+
+// Hosts dos trunks cadastrados no Magnus (pkg_trunk.host) que são domínio, não IP: o Asterisk resolve só um A deles.
+// shortcut: assume a coluna pkg_trunk.host do Magnus 7, confirmar no banco se a consulta vier vazia.
+export const createTrunkHosts = (url: string) => {
+    const sql = new SQL(url)
+    return async (): Promise<string[]> => {
+        const rows: { host: string | null }[] =
+            await sql`SELECT DISTINCT host FROM pkg_trunk WHERE status = 1`
+        const hosts = rows.map((r) => r.host?.trim().toLowerCase() ?? "")
+        return [
+            ...new Set(hosts.filter((h) => /^[a-z0-9.-]+\.[a-z]{2,}$/.test(h))),
+        ]
+    }
+}

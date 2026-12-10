@@ -53,3 +53,33 @@ describe("createCarriers", () => {
         expect(carriers.has("192.0.2.10")).toBe(true)
     })
 })
+
+describe("createCarriers com hosts", () => {
+    test("IPs do domínio entram como operadora e host que falha é ignorado", async () => {
+        const carriers = createCarriers(
+            async () => PEERS,
+            async () => ["op.example.com", "quebrado.example.com"],
+            async (host) => {
+                if (host.startsWith("quebrado")) throw new Error("NXDOMAIN")
+                return ["192.0.2.50", "192.0.2.51"]
+            },
+        )
+        await carriers.refresh()
+        expect(carriers.has("192.0.2.51")).toBe(true)
+        expect(carriers.names("192.0.2.50")).toEqual(["op.example.com"])
+        expect(carriers.has("192.0.2.10")).toBe(true)
+    })
+})
+
+describe("createCarriers com falha ao ler hosts", () => {
+    test("mantém os IPs do sip show peers", async () => {
+        const carriers = createCarriers(
+            async () => PEERS,
+            async () => {
+                throw new Error("db fora")
+            },
+        )
+        await carriers.refresh()
+        expect(carriers.has("192.0.2.10")).toBe(true)
+    })
+})

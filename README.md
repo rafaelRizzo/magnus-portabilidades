@@ -54,7 +54,7 @@ flowchart LR
     A[Celular] -->|INVITE| B[Operadora]
     B -->|UDP 5060| C[Servidor Magnus]
     C -.->|tcpdump| D[Coletor]
-    E[sip show peers] -->|IPs das operadoras| D
+    E[sip show peers + hosts dos trunks] -->|IPs das operadoras| D
     D -->|janela de 30 min| F[Buffer em memória]
     G[Discord /numero] --> F
     F --> H[Resposta no Discord]
@@ -62,7 +62,7 @@ flowchart LR
 ```
 
 1. O **coletor** roda `tcpdump` só para INVITEs UDP que chegam ao servidor e extrai número chamado, quem ligou, IP de origem e `Call-ID`.
-2. Só contam INVITEs vindos de **IP de operadora**. A lista vem do `asterisk -rx "sip show peers"` e é relida a cada 60 segundos, então um trunk novo ou com IP novo entra sozinho.
+2. Só contam INVITEs vindos de **IP de operadora**. A lista vem do `asterisk -rx "sip show peers"` e é relida a cada 60 segundos, então um trunk novo ou com IP novo entra sozinho. Trunk cadastrado por **domínio** (ex: `voz.exemplo.com.br`) tem o host lido de `pkg_trunk.host` no Magnus e resolvido por DNS, pois o INVITE pode vir de um IP que o `sip show peers` não mostra.
 3. O número é comparado por **55 + DDD + últimos 8 dígitos**. Qualquer formato de entrada vale (com ou sem `55`, `+`, `0` inicial e 9º dígito) e a forma comparada sempre sai com `55`.
 4. Os INVITEs ficam num **buffer em memória** por 30 minutos. Sem banco e sem Redis.
 5. `/numero` olha o buffer. Se não achar nada, **espera até 2 minutos** por uma ligação nova e edita a mesma mensagem.
@@ -305,6 +305,7 @@ Sem o systemd: `nohup bun src/index.ts > /tmp/portab.log 2>&1 &`, acompanhe com 
 
 - Captura só **UDP**. SIP sobre TCP ou TLS não é visto.
 - Testado com **Asterisk 13 e `chan_sip`**. Outro stack SIP pode mudar o formato lido.
+- **Trunk por domínio** só é coberto com `MAGNUS_DB_URL` configurada, e só pelos IPs que o DNS devolve (registros A). Sem o banco, vale só o `sip show peers`. Se a leitura do banco ou o DNS falhar, o erro vai para o log e a lista do `sip show peers` continua valendo.
 - **Ramal com IP fixo** também aparece no `sip show peers` e entra na lista de operadoras. Ramal dinâmico é ignorado.
 - O estado fica **só em memória**: reiniciar o serviço apaga a janela de 30 minutos.
 - O nome dos tipos de destino (`voip_call`) segue a tela do Magnus. Tipos que não aparecem na instalação (3, 4, 5, 6, 8 e 9) mostram `tipo N`.
@@ -317,7 +318,7 @@ src/
   tcpdump.ts    captura de INVITEs
   parse.ts      lê a saída do tcpdump
   ingest.ts     filtro de operadora + chave do número + buffer
-  carriers.ts   operadoras lidas do `sip show peers`
+  carriers.ts   operadoras lidas do `sip show peers` + hosts de trunk resolvidos por DNS
   number.ts     chave DDD + últimos 8 dígitos
   buffer.ts     janela em memória e espera por INVITE novo
   magnus.ts     cliente e destino no MySQL do Magnus

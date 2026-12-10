@@ -65,7 +65,7 @@ Usuário e senha da Conta SIP que é destino de um DID. Sem callerid na conta, a
 _Avoid_: credencial, ramal
 
 **Tronco**:
-Conexão cadastrada no Magnus por onde uma operadora entrega ligações, identificada pelo nome e pelo IP de origem.
+Conexão cadastrada no Magnus por onde uma operadora entrega ligações, identificada pelo nome e pelo IP de origem. Pode ser cadastrada por IP ou por domínio: no segundo caso o IP de origem vem da resolução DNS do domínio.
 _Avoid_: trunk, linha
 
 **Cliente**:
