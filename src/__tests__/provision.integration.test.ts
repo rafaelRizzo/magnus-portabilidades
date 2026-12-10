@@ -192,14 +192,107 @@ describe.skipIf(!url)("configurar no MySQL real", () => {
         ])
     })
 
-    test("DID ocupado e inexistente são recusados na prévia", async () => {
+    test("DID ocupado é recusado e inexistente vira novo na prévia", async () => {
         expect(await provisioner.preview("551100000003")).toMatchObject({
             kind: "busy",
             owner: "demo",
         })
-        expect(await provisioner.preview("551199999999")).toEqual({
-            kind: "none",
+        expect(await provisioner.preview("551199999999")).toMatchObject({
+            kind: "new",
+            target: { id: null, did: "551199999999" },
+            sip: null,
         })
+    })
+
+    test("lista só DIDs livres no formato 55 + DDD + número, filtrando pelo texto", async () => {
+        // Os DIDs do schema têm número começando em 0 (fora do formato): não entram na lista
+        await admin`INSERT INTO pkg_did (did, id_user, reserved) VALUES ('551133330001', NULL, 0), ('551133330002', NULL, 0), ('551133330003', 1, 1), ('5508004741717', NULL, 0), ('1133330009', NULL, 0)`
+        expect(await provisioner.freeDids("", 24)).toEqual([
+            "551133330001",
+            "551133330002",
+        ])
+        expect(await provisioner.freeDids("0002", 24)).toEqual(["551133330002"])
+        expect(await provisioner.freeDids("55 11-3333", 1)).toEqual([
+            "551133330001",
+        ])
+        // Só os dígitos contam: curinga digitado é ignorado, nunca vira padrão do LIKE
+        expect(await provisioner.freeDids("%", 24)).toEqual(
+            await provisioner.freeDids("", 24),
+        )
+    })
+
+    test("DID que não existe é criado livre, ligado à empresa e configurado", async () => {
+        const preview = await provisioner.preview("551199999999")
+        if (preview.kind !== "new") throw new Error(preview.kind)
+        const done = await provisioner.run(
+            preview.target,
+            1,
+            { kind: "ip", ip: "192.0.2.10" },
+            "551199999999",
+        )
+        expect(done).toMatchObject({ did: "551199999999", didCreated: true })
+        const [did] =
+            await admin`SELECT * FROM pkg_did WHERE did = '551199999999'`
+        expect(did).toMatchObject({ id_user: 1, reserved: 1, activated: 1 })
+        const [use] =
+            await admin`SELECT * FROM pkg_did_use WHERE id_did = ${did?.id}`
+        expect(use).toMatchObject({ id_user: 1, status: 1 })
+        const [dest] =
+            await admin`SELECT * FROM pkg_did_destination WHERE id_did = ${did?.id}`
+        expect(dest).toMatchObject({ voip_call: 11, destination: "192.0.2.10" })
+    })
+
+    test("DID que já existe livre é reaproveitado, sem criar outro", async () => {
+        const { target } = await ready("551100000002")
+        const done = await provisioner.run(
+            target,
+            1,
+            { kind: "ip", ip: "192.0.2.10" },
+            "551100000002",
+        )
+        expect(done.didCreated).toBe(false)
+        expect(
+            (await admin`SELECT id FROM pkg_did WHERE did = '551100000002'`)
+                .length,
+        ).toBe(1)
+    })
+
+    test("DID criado por outra pessoa depois da prévia é recusado", async () => {
+        const preview = await provisioner.preview("551199999999")
+        if (preview.kind !== "new") throw new Error(preview.kind)
+        await admin`INSERT INTO pkg_did (did) VALUES ('551199999999')`
+        await expect(
+            provisioner.run(
+                preview.target,
+                1,
+                { kind: "ip", ip: "192.0.2.10" },
+                "551199999999",
+            ),
+        ).rejects.toThrow("mudou")
+        expect(
+            (await admin`SELECT id FROM pkg_did WHERE did = '551199999999'`)
+                .length,
+        ).toBe(1)
+    })
+
+    test("falha ao configurar um DID novo desfaz a criação do DID", async () => {
+        const preview = await provisioner.preview("551199999999")
+        if (preview.kind !== "new") throw new Error(preview.kind)
+        await admin.unsafe(
+            "ALTER TABLE pkg_did_destination ADD CONSTRAINT never2 CHECK (id_did < 0)",
+        )
+        await expect(
+            provisioner.run(
+                preview.target,
+                1,
+                { kind: "ip", ip: "192.0.2.10" },
+                "551199999999",
+            ),
+        ).rejects.toThrow()
+        expect(
+            (await admin`SELECT id FROM pkg_did WHERE did = '551199999999'`)
+                .length,
+        ).toBe(0)
     })
 
     test("conta SIP de outra empresa: recusa e desfaz tudo", async () => {

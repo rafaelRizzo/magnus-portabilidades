@@ -226,9 +226,10 @@ export const startBot = async (config: BotConfig, buffer: InviteBuffer) => {
                                   {
                                       name: "did",
                                       description:
-                                          "55 + DDD + número, só dígitos, ex: 551133334444",
+                                          "DID livre da lista, ou 55 + DDD + número para criar um novo",
                                       type: ApplicationCommandOptionType.String as const,
                                       required: true,
+                                      autocomplete: true,
                                       min_length: 12,
                                       max_length: 13,
                                   },
@@ -641,12 +642,30 @@ export const startBot = async (config: BotConfig, buffer: InviteBuffer) => {
 
     // Autocomplete: empresas do Magnus e destino (conta SIP do DID ou IP digitado)
     const handleAutocomplete = async (interaction: AutocompleteInteraction) => {
-        if (refusal(interaction) || !config.companies) {
+        if (refusal(interaction) || !config.companies || !config.provisioner) {
             await interaction.respond([])
             return
         }
         const focused = interaction.options.getFocused(true)
         const typed = focused.value.trim()
+        if (focused.name === "did") {
+            const free = await config.provisioner.freeDids(typed, 24)
+            const choices = free.map((did) => ({ name: did, value: did }))
+            // Número válido que não existe no Magnus: oferece criar (o botão de confirmação mostra que será criado)
+            const wanted = parseConfigureDid(typed.replace(/\D/g, ""))
+            if (
+                wanted &&
+                !free.includes(wanted) &&
+                (await config.provisioner.preview(wanted)).kind === "new"
+            ) {
+                choices.unshift({
+                    name: `➕ Criar DID ${wanted} (não existe no Magnus)`,
+                    value: wanted,
+                })
+            }
+            await interaction.respond(choices)
+            return
+        }
         if (focused.name === "empresa") {
             const found = await config.companies.search(typed)
             const choices = found.map((c) => ({
@@ -765,9 +784,7 @@ export const startBot = async (config: BotConfig, buffer: InviteBuffer) => {
         const state = await config.provisioner.preview(did)
         if (state.kind === "none") {
             await interaction.editReply(
-                status(
-                    `Nenhum DID cadastrado para **${did}**. O bot não cria DID, cadastre no Magnus antes.`,
-                ),
+                status(`DID **${did}** inválido. Nada foi alterado.`),
             )
             return
         }
@@ -823,6 +840,7 @@ export const startBot = async (config: BotConfig, buffer: InviteBuffer) => {
                           ? `Conta SIP ${destination.name} (existente da empresa)`
                           : `Conta SIP ${did}${state.sip ? " (já existe, será reaproveitada)" : " (será criada, senha aleatória)"}`,
                 activate: !state.target.activated,
+                newDid: state.kind === "new",
             }),
             action: "Configurar",
             style: ButtonStyle.Success,
@@ -853,6 +871,7 @@ export const startBot = async (config: BotConfig, buffer: InviteBuffer) => {
                 event: "did_configurado",
                 actor,
                 did: done.did,
+                didCreated: done.didCreated,
                 company: done.company,
                 destination: done.destination,
                 sip: done.sip && {

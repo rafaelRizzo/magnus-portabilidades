@@ -219,9 +219,13 @@ export const describeConfigurePreview = (plan: {
     company: string
     destination: string
     activate: boolean
+    newDid: boolean
 }) =>
     [
-        row("DID", escapeMarkdown(plan.did)),
+        row(
+            "DID",
+            `${escapeMarkdown(plan.did)}${plan.newDid ? " (não existe no Magnus, será criado livre e ativo)" : ""}`,
+        ),
         row("Empresa", escapeMarkdown(plan.company, 128)),
         row("Destino", escapeMarkdown(plan.destination, 128)),
         `-# Vai ligar o DID à empresa, reservar${plan.activate ? ", ativar" : ""} e criar o destino. O bot não desfaz: para desfazer, use o /inativar.`,
@@ -231,6 +235,7 @@ export const describeConfigurePreview = (plan: {
 export const describeConfigured = (
     done: {
         did: string
+        didCreated: boolean
         company: string
         destination: Destination
         sip?: { name: string; created: boolean } | undefined
@@ -241,7 +246,10 @@ export const describeConfigured = (
     const ts = Math.floor(at / 1000)
     return [
         row("Por", `<@${userId.replace(/\D/g, "")}>`),
-        row("DID", escapeMarkdown(done.did)),
+        row(
+            "DID",
+            `${escapeMarkdown(done.did)}${done.didCreated ? " (criado agora)" : ""}`,
+        ),
         row("Empresa", escapeMarkdown(done.company, 128)),
         row(
             "Destino",

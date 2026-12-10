@@ -5,12 +5,14 @@ O `/configurar` vincula um DID livre a uma empresa e cria o destino (conta SIP o
 ## Considered Options
 
 - **Criar a empresa pelo bot:** descartada por decisão do dono do projeto. `pkg_user` guarda saldo, senha e plano; o bot só lista as existentes.
-- **Criar o DID quando não existe:** descartada. O DID precisa estar cadastrado e livre (sem dono, não reservado); senão o bot recusa e manda usar o `/inativar`.
+- **Exigir o DID já cadastrado:** foi a primeira versão, trocada por pedido do dono do projeto. Agora o DID é upsert: se o número não existe, o bot o cria (livre e ativo, só as colunas `did`, `activated` e `reserved`) dentro da mesma transação; se existe e está livre, usa. DID que já tem dono ou está reservado continua recusado, com a orientação de usar o `/inativar`.
 - **Gravar linha em `pkg_did_history`:** descartada. A tabela é o histórico de liberações; a auditoria fica no log JSON (`did_configurado`, sem a senha).
 
 ## Consequences
 
-- Grants novos: `INSERT` por coluna em `pkg_sip`, `pkg_did_destination` e `pkg_did_use` (README).
+- Grants novos: `INSERT` por coluna em `pkg_sip`, `pkg_did_destination`, `pkg_did_use` e `pkg_did` (`did`, `activated`, `reserved`), e `SELECT` em `pkg_trunk_group` (README).
+- O DID novo nasce só com essas três colunas; o resto vem do default da tabela. Se `pkg_did` tiver coluna obrigatória sem default, o `INSERT` falha e a transação desfaz tudo (o erro vai para o log). Conferir em produção antes do uso.
+- O autocomplete do `did` lista só DIDs livres no formato `55` + DDD + número. DIDs de outro formato (ex: 0800) não aparecem na lista e não passam na validação do comando.
 - A conta SIP nasce com o padrão fixo da equipe (`SIP_DEFAULTS`: codecs, NAT, qualify, contexto, DTMF, tipo, grupo de tronco `SAIDA-PADRAO`), igual às abas Geral, NAT e Adicional da tela do Magnus; o resto vem do default da tabela. O bot confere as colunas em `information_schema` antes de gravar e recusa se faltar alguma. Os nomes das colunas vieram da tela, não de um `SHOW CREATE TABLE`: conferir em produção antes do uso. Mudar o padrão exige mudar o código e o `GRANT`.
 - O bot não cobra a mensalidade do DID nem mexe no saldo: `month_payed` nasce 0.
 - Destino de conta SIP grava `voip_call = 10` (Contexto) com `exten => _X.,1,Dial(SIP/<conta>/${EXTEN})`, o formato que a equipe já usa na tela do Magnus. Por isso o `/numero` e o `/inativar`, que só reconhecem destino tipo Conta SIP (`voip_call = 1`), não mostram nem apagam a conta SIP desses DIDs.

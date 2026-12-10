@@ -1,5 +1,6 @@
 // Escrita do /configurar no MySQL do Magnus: vincula um DID livre a uma empresa e cria o destino (conta SIP ou IP).
-// Tudo numa transação, por id, com o DID e a empresa travados (FOR UPDATE). Não cria DID nem empresa.
+// Upsert do DID: se o número não existe, cria (nasce livre e ativo); se existe e está livre, usa. Nunca cria empresa.
+// Tudo numa transação, por id, com o DID e a empresa travados (FOR UPDATE).
 import { SQL } from "bun"
 import { type Destination, generateSecret, sipContext } from "./configure"
 import type { Db } from "./inactivate"
@@ -8,7 +9,9 @@ import { numberKey } from "./number"
 // Erro com texto seguro para mostrar ao usuário: qualquer outro erro vira mensagem genérica
 export class ProvisionError extends Error {}
 
-export type FreeDid = { id: number; did: string; activated: boolean }
+// id null = DID que ainda não existe no Magnus e será criado
+export type DidTarget = { id: number | null; did: string; activated: boolean }
+export type FreeDid = DidTarget & { id: number }
 export type SipState = { id: number; ownerId: number | null } | null
 
 export type ProvisionPreview =
@@ -16,9 +19,11 @@ export type ProvisionPreview =
     | { kind: "many"; dids: string[] }
     | { kind: "busy"; did: string; owner: string | null }
     | { kind: "ready"; target: FreeDid; sip: SipState }
+    | { kind: "new"; target: DidTarget; sip: SipState }
 
 export type Provisioned = {
     did: string
+    didCreated: boolean
     company: string
     destination: Destination
     // secret só existe quando a conta SIP foi criada agora
@@ -81,7 +86,20 @@ export const buildProvisioner = (db: Db) => {
                     ? matches.filter((r) => String(r.did).trim() === digits)
                     : matches
             const [only] = exact
-            if (matches.length === 0) return { kind: "none" }
+            const sipOf = async (): Promise<SipState> => {
+                const [sip] = await db`
+                    SELECT id, id_user FROM pkg_sip WHERE name = ${digits} LIMIT 1`
+                return sip
+                    ? { id: Number(sip.id), ownerId: toId(sip.id_user) }
+                    : null
+            }
+            if (matches.length === 0) {
+                return {
+                    kind: "new",
+                    target: { id: null, did: digits, activated: true },
+                    sip: await sipOf(),
+                }
+            }
             if (exact.length !== 1 || !only) {
                 return {
                     kind: "many",
@@ -96,8 +114,6 @@ export const buildProvisioner = (db: Db) => {
                     owner: only.username ? String(only.username) : null,
                 }
             }
-            const [sip] = await db`
-                SELECT id, id_user FROM pkg_sip WHERE name = ${digits} LIMIT 1`
             return {
                 kind: "ready",
                 target: {
@@ -105,25 +121,62 @@ export const buildProvisioner = (db: Db) => {
                     did,
                     activated: Number(only.activated) === 1,
                 },
-                sip: sip
-                    ? { id: Number(sip.id), ownerId: toId(sip.id_user) }
-                    : null,
+                sip: await sipOf(),
             }
+        },
+
+        // DIDs livres (sem dono e não reservados) no formato 55 + DDD + número, para o autocomplete
+        async freeDids(text: string, limit: number): Promise<string[]> {
+            const digits = text.replace(/\D/g, "")
+            const rows = await db`
+                SELECT did FROM pkg_did
+                WHERE id_user IS NULL AND COALESCE(reserved, 0) = 0
+                AND did REGEXP '^55[1-9][0-9][2-9][0-9]{7,8}$' AND did LIKE ${`%${digits}%`}
+                ORDER BY did
+                LIMIT ${limit}`
+            return rows.map((r) => String(r.did).trim())
         },
 
         // Cria a conta SIP (se for o destino e não existir), liga o DID à empresa, abre o uso e grava o destino
         async run(
-            target: FreeDid,
+            target: DidTarget,
             companyId: number,
             destination: Destination,
             sipName: string,
         ): Promise<Provisioned> {
-            if (!Number.isInteger(target.id) || target.id <= 0) {
+            if (
+                target.id !== null &&
+                (!Number.isInteger(target.id) || target.id <= 0)
+            ) {
                 throw new ProvisionError("DID inválido.")
             }
             return db.begin(async (tx) => {
+                let didId = target.id
+                // DID novo: confere de novo que ninguém o criou desde a confirmação e cria livre e ativo
+                if (didId === null) {
+                    const key = numberKey(target.did)
+                    const known = await tx`
+                        SELECT did FROM pkg_did WHERE did LIKE ${`%${(key ?? target.did).slice(-8)}`}`
+                    if (
+                        !key ||
+                        known.some((r) => numberKey(String(r.did)) === key)
+                    ) {
+                        throw new ProvisionError(
+                            "O DID mudou desde a confirmação. Nada foi alterado, rode o comando de novo.",
+                        )
+                    }
+                    await tx`INSERT INTO pkg_did (did, activated, reserved) VALUES (${target.did}, 1, 0)`
+                    const [created] = await tx`
+                        SELECT id FROM pkg_did WHERE did = ${target.did} LIMIT 1`
+                    if (!created) {
+                        throw new ProvisionError(
+                            "Não foi possível criar o DID. Nada foi alterado.",
+                        )
+                    }
+                    didId = Number(created.id)
+                }
                 const [did] = await tx`
-                    SELECT id, did, id_user, reserved FROM pkg_did WHERE id = ${target.id} FOR UPDATE`
+                    SELECT id, did, id_user, reserved FROM pkg_did WHERE id = ${didId} FOR UPDATE`
                 if (
                     !did ||
                     String(did.did).trim() !== target.did ||
@@ -209,7 +262,7 @@ export const buildProvisioner = (db: Db) => {
 
                 const linked = await tx`
                     UPDATE pkg_did SET id_user = ${companyId}, reserved = 1, activated = 1
-                    WHERE id = ${target.id} AND id_user IS NULL LIMIT 1`
+                    WHERE id = ${didId} AND id_user IS NULL LIMIT 1`
                 if (linked.affectedRows !== 1) {
                     throw new ProvisionError(
                         "Não foi possível atualizar o DID. Nada foi alterado.",
@@ -217,14 +270,15 @@ export const buildProvisioner = (db: Db) => {
                 }
                 await tx`
                     INSERT INTO pkg_did_use (id_user, id_did, reservationdate, status, month_payed)
-                    VALUES (${companyId}, ${target.id}, NOW(), 1, 0)`
+                    VALUES (${companyId}, ${didId}, NOW(), 1, 0)`
                 // voip_call 10 = Contexto (Dial da conta SIP), 11 = IP (destination), como o describeDestination lê
                 await tx`
                     INSERT INTO pkg_did_destination (id_user, id_did, voip_call, destination, context, priority, activated)
-                    VALUES (${companyId}, ${target.id}, ${destination.kind === "ip" ? 11 : 10}, ${destination.kind === "ip" ? destination.ip : ""}, ${destination.kind === "ip" ? null : sipContext(accountName)}, 0, 1)`
+                    VALUES (${companyId}, ${didId}, ${destination.kind === "ip" ? 11 : 10}, ${destination.kind === "ip" ? destination.ip : ""}, ${destination.kind === "ip" ? null : sipContext(accountName)}, 0, 1)`
 
                 return {
                     did: target.did,
+                    didCreated: target.id === null,
                     company: username,
                     destination,
                     ...(sip ? { sip } : {}),
