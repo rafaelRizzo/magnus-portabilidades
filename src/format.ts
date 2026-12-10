@@ -1,6 +1,6 @@
 // Monta o texto da resposta do bot: ligação, tronco, cliente e destino no Magnus.
 import type { InviteEvent } from "./buffer"
-import type { Target } from "./inactivate"
+import { sipMatchesDid, type Target } from "./inactivate"
 import type { DidInfo, SipAccount } from "./magnus"
 
 // Cores do embed em RGB (o Discord não aceita oklch): oklch(63.7% 0.237 25.331), (70.5% 0.213 47.604), (69.6% 0.17 162.48)
@@ -125,22 +125,37 @@ const describeTarget = (target: Target, suffix = "") => [
     ),
 ]
 
+const names = (list: string[]) =>
+    list.map((n) => escapeMarkdown(n, 64)).join(", ")
+
+// Conta SIP com nome igual ao número é apagada; as outras ficam e a confirmação avisa
+const describeSipPlan = (target: Target) => {
+    const erase = target.sips.filter(
+        (s) => target.userId !== null && sipMatchesDid(target.did, s.name),
+    )
+    const keep = target.sips.filter((s) => !erase.includes(s))
+    return [
+        ...(erase.length
+            ? [row("Conta SIP a apagar", names(erase.map((s) => s.name)))]
+            : []),
+        ...(keep.length
+            ? [
+                  row(
+                      "Conta SIP mantida",
+                      `${names(keep.map((s) => s.name))} (nome diferente do número)`,
+                  ),
+              ]
+            : []),
+    ]
+}
+
 // Pedido de confirmação: mostra o DID exato que será alterado e o que será perdido
 export const describeInactivationPreview = (target: Target, reason: string) =>
     [
         ...describeTarget(target),
         row("Motivo", escapeMarkdown(reason, 200)),
-        ...(target.sips.length && target.userId !== null
-            ? [
-                  row(
-                      "Conta SIP a apagar",
-                      target.sips
-                          .map((s) => escapeMarkdown(s.name, 64))
-                          .join(", "),
-                  ),
-              ]
-            : []),
-        "-# Vai apagar os destinos e a conta SIP (se ninguém mais a usar), tirar o cliente, deixar não reservado e inativar. O bot não desfaz.",
+        ...describeSipPlan(target),
+        "-# Vai apagar os destinos, tirar o cliente, deixar não reservado e inativar. O bot não desfaz.",
     ].join("\n")
 
 export const describeActivationPreview = (target: Target, reason: string) =>
@@ -160,7 +175,7 @@ export const describeAmbiguous = (dids: string[]) =>
 
 // Resultado que fica no canal: quem fez, quando e o que existia antes
 export const describeInactivated = (
-    target: Target & { deletedSips?: string[] },
+    target: Target & { deletedSips?: string[]; keptSips?: string[] },
     userId: string,
     at: number,
     reason: string,
@@ -171,14 +186,10 @@ export const describeInactivated = (
         row("Motivo", escapeMarkdown(reason, 200)),
         ...describeTarget(target, " antes"),
         ...(target.deletedSips?.length
-            ? [
-                  row(
-                      "Conta SIP apagada",
-                      target.deletedSips
-                          .map((n) => escapeMarkdown(n, 64))
-                          .join(", "),
-                  ),
-              ]
+            ? [row("Conta SIP apagada", names(target.deletedSips))]
+            : []),
+        ...(target.keptSips?.length
+            ? [row("Conta SIP mantida", names(target.keptSips))]
             : []),
         `-# <t:${ts}:F> (<t:${ts}:R>)`,
     ].join("\n")
