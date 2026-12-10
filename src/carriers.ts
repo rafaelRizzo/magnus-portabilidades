@@ -40,6 +40,8 @@ export const createCarriers = (
     resolver: (host: string) => Promise<string[]> = resolveHost,
 ) => {
     let byIp = new Map<string, string[]>()
+    // Último resultado de DNS por host, usado quando a resolução seguinte falha
+    let lastByHost = new Map<string, string[]>()
 
     return {
         has: (ip: string) => byIp.has(ip),
@@ -51,23 +53,30 @@ export const createCarriers = (
             if (next.size === 0) {
                 throw new Error("sip show peers sem nenhum trunk com IP")
             }
-            // Falha ao ler ou resolver host é ignorada: os IPs do `sip show peers` continuam valendo
-            const hosts = await getHosts().catch((error) => {
+            // Falha ao ler ou resolver host não derruba nada: mantém o último IP conhecido de cada host
+            let hosts: string[]
+            try {
+                hosts = await getHosts()
+            } catch (error) {
                 console.error("Falha ao ler hosts dos trunks:", error)
-                return []
-            })
+                hosts = [...lastByHost.keys()]
+            }
             const resolved = await Promise.allSettled(hosts.map(resolver))
+            const current = new Map<string, string[]>()
             resolved.forEach((result, i) => {
-                if (result.status === "rejected") {
-                    console.error(
-                        `Falha ao resolver ${hosts[i]}:`,
-                        result.reason,
-                    )
+                const host = hosts[i] as string
+                if (result.status === "fulfilled") {
+                    current.set(host, result.value)
                     return
                 }
-                for (const ip of result.value)
-                    next.set(ip, [...(next.get(ip) ?? []), hosts[i] as string])
+                console.error(`Falha ao resolver ${host}:`, result.reason)
+                const previous = lastByHost.get(host)
+                if (previous) current.set(host, previous)
             })
+            lastByHost = current
+            for (const [host, ips] of current)
+                for (const ip of ips)
+                    next.set(ip, [...(next.get(ip) ?? []), host])
             byIp = next
         },
     }
