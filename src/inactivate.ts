@@ -1,5 +1,5 @@
 // Únicas escritas do projeto no MySQL do Magnus: inativar e ativar um DID.
-// Inativar libera, desreserva, inativa e apaga a conta SIP do cliente ligada ao DID (se existir e não for usada por outro destino). Ativar só liga o flag activated: nunca reserva nem devolve dono ou destinos.
+// Inativar libera, desreserva, inativa e apaga a conta SIP ligada ao DID quando o nome dela é o próprio número e nenhum outro destino a usa. Ativar só liga o flag activated: nunca reserva nem devolve dono ou destinos.
 // Tudo age por id, nunca por número.
 import { SQL } from "bun"
 import {
@@ -31,7 +31,14 @@ export type Target = {
     sips: { id: number; name: string }[]
 }
 
-export type Inactivated = Target & { deletedSips: string[] }
+export type Inactivated = Target & {
+    deletedSips: string[]
+    keptSips: string[]
+}
+
+// Só a conta SIP com o nome igual ao número do DID é apagada: qualquer outra é de uso próprio do cliente
+export const sipMatchesDid = (didNumber: string, sipName: string) =>
+    numberKey(sipName) !== null && numberKey(sipName) === numberKey(didNumber)
 
 export type Preview =
     | { kind: "none" }
@@ -193,17 +200,24 @@ export const buildInactivator = (db: Db) => ({
             }
             // Só depois de soltar os destinos: apaga a conta SIP do dono que nenhum outro destino usa
             const deletedSips: string[] = []
-            if (current.userId !== null) {
-                for (const sip of current.sips) {
-                    const gone = await tx`
-                        DELETE FROM pkg_sip
-                        WHERE id = ${sip.id} AND id_user = ${current.userId}
-                        AND NOT EXISTS (SELECT 1 FROM pkg_did_destination WHERE id_sip = ${sip.id})
-                        LIMIT 1`
-                    if (gone.affectedRows === 1) deletedSips.push(sip.name)
+            const keptSips: string[] = []
+            for (const sip of current.sips) {
+                if (
+                    current.userId === null ||
+                    !sipMatchesDid(current.did, sip.name)
+                ) {
+                    keptSips.push(sip.name)
+                    continue
                 }
+                const gone = await tx`
+                    DELETE FROM pkg_sip
+                    WHERE id = ${sip.id} AND id_user = ${current.userId}
+                    AND NOT EXISTS (SELECT 1 FROM pkg_did_destination WHERE id_sip = ${sip.id})
+                    LIMIT 1`
+                if (gone.affectedRows === 1) deletedSips.push(sip.name)
+                else keptSips.push(sip.name)
             }
-            return { ...current, deletedSips }
+            return { ...current, deletedSips, keptSips }
         })
     },
 

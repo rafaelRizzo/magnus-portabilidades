@@ -7,6 +7,7 @@ import {
     InactivationError,
     parseDidInput,
     type Query,
+    sipMatchesDid,
     type Target,
 } from "../inactivate"
 
@@ -126,6 +127,15 @@ describe("parseDidInput", () => {
         ["só zeros", "0000000000"],
     ])("recusa %s", (_, raw) => {
         expect(parseDidInput(raw)).toBeNull()
+    })
+})
+
+describe("sipMatchesDid", () => {
+    test("compara pelo número, com ou sem 55", () => {
+        expect(sipMatchesDid("556130202578", "556130202578")).toBe(true)
+        expect(sipMatchesDid("556130202578", "6130202578")).toBe(true)
+        expect(sipMatchesDid("556130202578", "ramal1")).toBe(false)
+        expect(sipMatchesDid("556130202578", "551133334444")).toBe(false)
     })
 })
 
@@ -256,14 +266,14 @@ describe("preview", () => {
 })
 
 describe("run", () => {
-    test("apaga a conta SIP do dono depois dos destinos e devolve o nome", async () => {
+    test("apaga a conta SIP com nome igual ao número, depois dos destinos", async () => {
         const base = scenario({
             destinations: [
                 {
                     ...destination,
                     voip_call: 1,
                     id_sip: 5,
-                    sip_name: "ramal1",
+                    sip_name: "551100000001",
                 },
             ],
         })
@@ -271,12 +281,12 @@ describe("run", () => {
             sql.startsWith("DELETE FROM pkg_sip") ? 1 : base(sql, v),
         )
         const done = await buildInactivator(db).run(
-            target({ sips: [{ id: 5, name: "ramal1" }] }),
+            target({ sips: [{ id: 5, name: "551100000001" }] }),
             "ator (1)",
             "teste",
         )
 
-        expect(done.deletedSips).toEqual(["ramal1"])
+        expect(done.deletedSips).toEqual(["551100000001"])
         const order = writes(calls).map((c) =>
             c.sql.split(" ").slice(0, 3).join(" "),
         )
@@ -298,6 +308,28 @@ describe("run", () => {
                         ...destination,
                         voip_call: 1,
                         id_sip: 5,
+                        sip_name: "551100000001",
+                    },
+                ],
+            }),
+        )
+        const done = await buildInactivator(db).run(
+            target({ sips: [{ id: 5, name: "551100000001" }] }),
+            "ator (1)",
+            "teste",
+        )
+        expect(done.deletedSips).toEqual([])
+        expect(done.keptSips).toEqual(["551100000001"])
+    })
+
+    test("conta SIP com nome diferente do número é ignorada e informada", async () => {
+        const { db, calls } = fakeDb(
+            scenario({
+                destinations: [
+                    {
+                        ...destination,
+                        voip_call: 1,
+                        id_sip: 5,
                         sip_name: "ramal1",
                     },
                 ],
@@ -309,6 +341,10 @@ describe("run", () => {
             "teste",
         )
         expect(done.deletedSips).toEqual([])
+        expect(done.keptSips).toEqual(["ramal1"])
+        expect(calls.some((c) => c.sql.startsWith("DELETE FROM pkg_sip"))).toBe(
+            false,
+        )
     })
 
     test("grava na ordem: histórico, uso, destinos e DID, dentro de uma transação", async () => {
