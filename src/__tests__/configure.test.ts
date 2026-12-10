@@ -28,9 +28,6 @@ describe("parseCompany", () => {
     test("id do autocomplete vira empresa existente", () => {
         expect(parseCompany("id:42")).toEqual({ kind: "existing", id: 42 })
     })
-    test("opção de aviso não é empresa", () => {
-        expect(parseCompany("hint:more")).toEqual({ kind: "hint" })
-    })
     test("texto solto vira busca, vazio é inválido e new: não cria nada", () => {
         expect(parseCompany("exemplo")).toEqual({
             kind: "text",

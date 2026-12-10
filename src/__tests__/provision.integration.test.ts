@@ -12,7 +12,7 @@ const url = process.env.MAGNUS_TEST_DB_URL
 // Subconjunto das colunas reais do Magnus, todas InnoDB. Dados fictícios.
 const SCHEMA = [
     "DROP TABLE IF EXISTS pkg_did_use, pkg_did_destination, pkg_did, pkg_sip, pkg_trunk_group, pkg_user",
-    `CREATE TABLE pkg_user (id INT PRIMARY KEY AUTO_INCREMENT, username VARCHAR(50), firstname VARCHAR(50) NULL, lastname VARCHAR(50) NULL, company_name VARCHAR(50) NULL, credit DECIMAL(15,5) NOT NULL DEFAULT 0) ENGINE=InnoDB`,
+    `CREATE TABLE pkg_user (id INT PRIMARY KEY AUTO_INCREMENT, username VARCHAR(50), firstname VARCHAR(50) NULL, lastname VARCHAR(50) NULL, company_name VARCHAR(50) NULL, active INT NOT NULL DEFAULT 1, credit DECIMAL(15,5) NOT NULL DEFAULT 0) ENGINE=InnoDB`,
     "CREATE TABLE pkg_trunk_group (id INT PRIMARY KEY AUTO_INCREMENT, name VARCHAR(50) NOT NULL) ENGINE=InnoDB",
     `CREATE TABLE pkg_sip (id INT PRIMARY KEY AUTO_INCREMENT, id_user INT NOT NULL, name VARCHAR(80) NOT NULL UNIQUE, accountcode VARCHAR(30) NOT NULL, defaultuser VARCHAR(80) NOT NULL, secret VARCHAR(80) NOT NULL, callerid VARCHAR(80) NULL, id_trunk_group INT NULL, disallow VARCHAR(100) NULL, allow VARCHAR(100) NULL, host VARCHAR(31) NOT NULL DEFAULT 'dynamic', videosupport VARCHAR(5) NULL, nat VARCHAR(50) NULL, directmedia VARCHAR(10) NULL, qualify VARCHAR(5) NULL, context VARCHAR(80) NOT NULL DEFAULT 'billing', dtmfmode VARCHAR(20) NULL, insecure VARCHAR(20) NULL, type VARCHAR(10) NULL, allowtransfer VARCHAR(5) NULL, ringfalse INT NULL, calllimit INT NULL, record_call INT NULL, techprefix INT NULL) ENGINE=InnoDB`,
     `CREATE TABLE pkg_did (id INT PRIMARY KEY AUTO_INCREMENT, id_user INT NULL, activated INT NOT NULL DEFAULT 1, reserved TINYINT NULL DEFAULT 0, did CHAR(50) NOT NULL UNIQUE) ENGINE=InnoDB`,
@@ -118,19 +118,23 @@ describe.skipIf(!url)("configurar no MySQL real", () => {
         expect((await admin`SELECT id FROM pkg_sip`).length).toBe(1)
     })
 
-    test("busca de empresas limita as opções e informa o total", async () => {
+    test("busca de empresas limita as opções e não trata % como curinga", async () => {
         const companies = createCompanies(url as string)
         for (let i = 0; i < 30; i++) {
             await admin`INSERT INTO pkg_user (username) VALUES (${`emp${i}`})`
         }
-        const many = await companies.search("emp")
-        expect(many.items).toHaveLength(MAX_CHOICES)
-        expect(many.total).toBe(30)
+        expect(await companies.search("emp")).toHaveLength(MAX_CHOICES)
         const few = await companies.search("outro")
-        expect(few).toMatchObject({ total: 1 })
-        expect(few.items[0]?.username).toBe("outro")
-        // % e _ digitados não viram curinga
-        expect((await companies.search("%")).total).toBe(0)
+        expect(few.map((c) => c.username)).toEqual(["outro"])
+        expect(await companies.search("%")).toEqual([])
+    })
+
+    test("empresa inativa não aparece na busca nem por id", async () => {
+        const companies = createCompanies(url as string)
+        await admin`UPDATE pkg_user SET active = 0 WHERE id = 2`
+        expect(await companies.search("outro")).toEqual([])
+        expect(await companies.byId(2)).toBeNull()
+        expect((await companies.byId(1))?.username).toBe("demo")
     })
 
     test("lista as contas SIP da empresa, com a exata primeiro", async () => {
