@@ -197,3 +197,43 @@ export const describeInactivated = (
 
 // Ativar mostra quem fez e o estado anterior, igual a inativar
 export const describeActivated = describeInactivated
+
+// Pedido de confirmação do /configurar: o que será feito com o DID, a empresa e o destino
+export const describeConfigurePreview = (plan: {
+    did: string
+    company: string
+    destination: string
+    activate: boolean
+}) =>
+    [
+        row("DID", escapeMarkdown(plan.did)),
+        row("Empresa", escapeMarkdown(plan.company, 128)),
+        row("Destino", escapeMarkdown(plan.destination, 128)),
+        `-# Vai ligar o DID à empresa, reservar${plan.activate ? ", ativar" : ""} e criar o destino. O bot não desfaz: para desfazer, use o /inativar.`,
+    ].join("\n")
+
+// Resultado que fica no canal. A senha nunca aparece: vai só pelo botão Copiar dados.
+export const describeConfigured = (
+    done: {
+        did: string
+        company: string
+        destination: { kind: "ip"; ip: string } | { kind: "sip" }
+        sip?: { name: string; created: boolean } | undefined
+    },
+    userId: string,
+    at: number,
+) => {
+    const ts = Math.floor(at / 1000)
+    return [
+        row("Por", `<@${userId.replace(/\D/g, "")}>`),
+        row("DID", escapeMarkdown(done.did)),
+        row("Empresa", escapeMarkdown(done.company, 128)),
+        row(
+            "Destino",
+            done.destination.kind === "ip"
+                ? `IP ${escapeMarkdown(done.destination.ip)}`
+                : `Conta SIP ${escapeMarkdown(done.sip?.name ?? "")} (${done.sip?.created ? "criada agora" : "já existia"})`,
+        ),
+        `-# <t:${ts}:F> (<t:${ts}:R>)`,
+    ].join("\n")
+}

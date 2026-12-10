@@ -191,6 +191,16 @@ GRANT SELECT ON `mbilling`.`pkg_user`
 GRANT SELECT, DELETE ON `mbilling`.`pkg_sip`
 ```
 
+O `/configurar` precisa de mais três `INSERT` (o `UPDATE (id_user, reserved, activated)` em `pkg_did` e os `SELECT` já existem acima):
+
+```bash
+mysql -uroot -p -e "GRANT INSERT (id_user, name, accountcode, defaultuser, secret, callerid, host, context) ON mbilling.pkg_sip TO 'portab'@'localhost';
+GRANT INSERT (id_user, id_did, id_sip, voip_call, destination, priority, activated) ON mbilling.pkg_did_destination TO 'portab'@'localhost';
+GRANT INSERT (id_user, id_did, reservationdate, status, month_payed) ON mbilling.pkg_did_use TO 'portab'@'localhost';"
+```
+
+Antes de usar em produção, crie uma conta SIP pela tela do Magnus e compare com a que o bot cria (`SELECT * FROM pkg_sip WHERE name = '...'`): o bot preenche só as colunas acima e o resto vem do default da tabela. Confira também que o Asterisk enxerga a conta nova (`asterisk -rx "sip show peers"`).
+
 Faltando algum `SELECT`, o `/inativar` responde "Erro ao inativar" (e o `/ativar`, "Erro ao ativar") e o log do serviço mostra `SELECT command denied`.
 
 Não há variável nova: os dois comandos usam o `MAGNUS_DB_URL` e só são registrados quando ele está preenchido. Sem os grants acima, o comando responde com erro e não altera nada.
@@ -215,6 +225,17 @@ Aceita o número com ou sem `55`. Para liberar e inativar, ou ativar, um DID (qu
 /inativar 551133334444 linha cancelada a pedido do cliente
 /ativar 551133334444 reativado a pedido do cliente
 ```
+
+Para configurar um DID livre (o bot não cria DID nem empresa):
+
+```
+/configurar did:551133334444 empresa:<escolha na lista> destino:<Conta SIP ou IP>
+```
+
+- **empresa**: só as que já existem no Magnus (autocomplete por usuário, nome ou empresa).
+- **destino**: *Conta SIP* usa a conta chamada `55DDDnúmero` se existir (e for da mesma empresa) ou cria uma com senha aleatória. Ou um IPv4.
+- Depois do botão de confirmação, liga o DID à empresa, reserva e ativa, abre o uso e grava o destino, tudo numa transação. DID com dono ou reservado é recusado: use o `/inativar` antes.
+- A senha da conta nova não aparece no canal nem no log: use o botão *Copiar dados*.
 
 Também há uma API local, só em `127.0.0.1`:
 

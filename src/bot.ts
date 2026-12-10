@@ -2,6 +2,7 @@
 import {
     ActionRowBuilder,
     ApplicationCommandOptionType,
+    type AutocompleteInteraction,
     ButtonBuilder,
     type ButtonInteraction,
     ButtonStyle,
@@ -17,9 +18,17 @@ import {
 } from "discord.js"
 import type { InviteBuffer, InviteEvent } from "./buffer"
 import {
+    type Companies,
+    parseCompany,
+    parseConfigureDid,
+    parseDestination,
+} from "./configure"
+import {
     describeActivated,
     describeActivationPreview,
     describeAmbiguous,
+    describeConfigured,
+    describeConfigurePreview,
     describeCredentials,
     describeFooter,
     describeInactivated,
@@ -36,12 +45,13 @@ import {
 } from "./inactivate"
 import type { DidInfo, MagnusLookup } from "./magnus"
 import { numberKey } from "./number"
+import { ProvisionError, type Provisioner } from "./provision"
 
 const WAIT_MS = 120_000
 const MAX_ACCOUNTS = 3
 const CONFIRM_MS = 60_000
 // Comandos que este bot registra: qualquer um deles em outro servidor ou no escopo global é lixo e sai na subida
-const COMMAND_NAMES = new Set(["numero", "inativar", "ativar"])
+const COMMAND_NAMES = new Set(["numero", "inativar", "ativar", "configurar"])
 // Aceita também os ids antigos (user, pass) de mensagens já postadas: todos devolvem os dados juntos
 const LOGIN_ID = /^login:(?:user|pass|data):(\d+):(\d+)$/
 
@@ -67,6 +77,9 @@ type BotConfig = {
     magnus?: MagnusLookup | undefined
     // /inativar só existe com o Magnus configurado
     inactivator?: Inactivator | undefined
+    // /configurar só existe com o Magnus configurado
+    companies?: Companies | undefined
+    provisioner?: Provisioner | undefined
     sipHost: string
 }
 
@@ -203,6 +216,41 @@ export const startBot = async (config: BotConfig, buffer: InviteBuffer) => {
                           },
                       ]
                     : []),
+                ...(config.companies && config.provisioner
+                    ? [
+                          {
+                              name: "configurar",
+                              description: "Configura um DID no Magnus",
+                              options: [
+                                  {
+                                      name: "did",
+                                      description:
+                                          "55 + DDD + número, só dígitos, ex: 551133334444",
+                                      type: ApplicationCommandOptionType.String as const,
+                                      required: true,
+                                      min_length: 12,
+                                      max_length: 13,
+                                  },
+                                  {
+                                      name: "empresa",
+                                      description:
+                                          "Escolha uma empresa da lista",
+                                      type: ApplicationCommandOptionType.String as const,
+                                      required: true,
+                                      autocomplete: true,
+                                  },
+                                  {
+                                      name: "destino",
+                                      description:
+                                          "Conta SIP (55ddd+número, criada se não existir) ou um IP",
+                                      type: ApplicationCommandOptionType.String as const,
+                                      required: true,
+                                      autocomplete: true,
+                                  },
+                              ],
+                          },
+                      ]
+                    : []),
             ],
             config.guildId,
         )
@@ -234,7 +282,12 @@ export const startBot = async (config: BotConfig, buffer: InviteBuffer) => {
     })
 
     // O Discord entrega a interação de qualquer servidor onde o comando exista: só o do .env é atendido
-    const refusal = (i: ChatInputCommandInteraction | ButtonInteraction) => {
+    const refusal = (
+        i:
+            | ChatInputCommandInteraction
+            | ButtonInteraction
+            | AutocompleteInteraction,
+    ) => {
         if (i.guildId !== config.guildId) {
             return "Este bot não está autorizado neste servidor."
         }
@@ -585,6 +638,216 @@ export const startBot = async (config: BotConfig, buffer: InviteBuffer) => {
             )
     }
 
+    // Autocomplete: empresas do Magnus (ou criar nova) e destino (conta SIP do DID ou IP digitado)
+    const handleAutocomplete = async (interaction: AutocompleteInteraction) => {
+        if (refusal(interaction) || !config.companies) {
+            await interaction.respond([])
+            return
+        }
+        const focused = interaction.options.getFocused(true)
+        const typed = focused.value.trim()
+        if (focused.name === "empresa") {
+            const found = await config.companies.search(typed)
+            const choices = found.map((c) => ({
+                name: `${c.username}${c.name ? ` - ${c.name}` : ""}`.slice(
+                    0,
+                    100,
+                ),
+                value: `id:${c.id}`,
+            }))
+            await interaction.respond(choices.slice(0, 25))
+            return
+        }
+        const did = parseConfigureDid(
+            interaction.options.getString("did") ?? "",
+        )
+        const choices = [
+            {
+                name: did
+                    ? `Conta SIP ${did} (usa se existir, senão cria)`
+                    : "Conta SIP do DID (informe o DID primeiro)",
+                value: "sip",
+            },
+        ]
+        const destination = parseDestination(typed)
+        if (destination?.kind === "ip") {
+            choices.unshift({
+                name: `IP ${destination.ip}`,
+                value: `ip:${destination.ip}`,
+            })
+        }
+        await interaction.respond(choices)
+    }
+
+    // Valida o pedido e mostra a prévia. A gravação no Magnus vem depois.
+    const handleConfigurar = async (
+        interaction: ChatInputCommandInteraction,
+    ) => {
+        const denied = refusal(interaction)
+        if (denied || !config.companies || !config.provisioner) {
+            await interaction.reply({
+                content: denied ?? "Comando indisponível.",
+                flags: MessageFlags.Ephemeral,
+            })
+            return
+        }
+        const fail = (content: string) =>
+            interaction.reply({ content, flags: MessageFlags.Ephemeral })
+
+        const did = parseConfigureDid(
+            interaction.options.getString("did", true),
+        )
+        if (!did) {
+            await fail(
+                "DID inválido. Use 55 + DDD + número, só dígitos, ex: 551133334444.",
+            )
+            return
+        }
+        const destination = parseDestination(
+            interaction.options.getString("destino", true),
+        )
+        if (!destination) {
+            await fail(
+                "Destino inválido. Escolha a conta SIP da lista ou digite um IPv4.",
+            )
+            return
+        }
+        const choice = parseCompany(
+            interaction.options.getString("empresa", true),
+        )
+        if (!choice) {
+            await fail("Empresa inválida. Escolha uma da lista.")
+            return
+        }
+
+        await interaction.deferReply()
+        const match =
+            choice.kind === "existing"
+                ? await config.companies.byId(choice.id)
+                : (await config.companies.search(choice.text)).find(
+                      (c) =>
+                          c.username.toLowerCase() ===
+                              choice.text.toLowerCase() ||
+                          c.name?.toLowerCase() === choice.text.toLowerCase(),
+                  )
+        if (!match) {
+            await interaction.editReply(
+                status("Empresa não encontrada. Escolha uma da lista."),
+            )
+            return
+        }
+        const company = `${match.username}${match.name ? ` (${match.name})` : ""}`
+
+        const state = await config.provisioner.preview(did)
+        if (state.kind === "none") {
+            await interaction.editReply(
+                status(
+                    `Nenhum DID cadastrado para **${did}**. O bot não cria DID, cadastre no Magnus antes.`,
+                ),
+            )
+            return
+        }
+        if (state.kind === "many") {
+            await interaction.editReply(status(describeAmbiguous(state.dids)))
+            return
+        }
+        if (state.kind === "busy") {
+            await interaction.editReply(
+                status(
+                    `DID **${state.did}** não está livre${state.owner ? ` (cliente ${state.owner})` : " (reservado)"}. Use o /inativar antes. Nada foi alterado.`,
+                ),
+            )
+            return
+        }
+        if (
+            destination.kind === "sip" &&
+            state.sip &&
+            state.sip.ownerId !== match.id
+        ) {
+            await interaction.editReply(
+                status(
+                    `Já existe uma conta SIP **${did}** de outra empresa. Nada foi alterado.`,
+                ),
+            )
+            return
+        }
+
+        const click = await confirm(interaction, {
+            title: `Configurar DID ${state.target.did}?`,
+            body: describeConfigurePreview({
+                did: state.target.did,
+                company,
+                destination:
+                    destination.kind === "ip"
+                        ? `IP ${destination.ip}`
+                        : `Conta SIP ${did}${state.sip ? " (já existe, será reaproveitada)" : " (será criada, senha aleatória)"}`,
+                activate: !state.target.activated,
+            }),
+            action: "Configurar",
+            style: ButtonStyle.Success,
+        })
+        if (!click) return
+
+        const actor = `${interaction.user.username} (${interaction.user.id})`
+        const done = await config.provisioner
+            .run(state.target, match.id, destination, did)
+            .catch(async (error: unknown) => {
+                if (!(error instanceof ProvisionError)) {
+                    console.error("Falha ao configurar:", error)
+                }
+                await click.editReply(
+                    status(
+                        error instanceof ProvisionError
+                            ? error.message
+                            : "Erro ao configurar, veja o log do serviço. A transação é desfeita se falhar.",
+                    ),
+                )
+                return null
+            })
+        if (!done) return
+
+        // Sem a senha no log
+        console.log(
+            JSON.stringify({
+                event: "did_configurado",
+                actor,
+                did: done.did,
+                company: done.company,
+                destination: done.destination,
+                sip: done.sip && {
+                    name: done.sip.name,
+                    created: done.sip.created,
+                },
+            }),
+        )
+        const container = new ContainerBuilder()
+            .setAccentColor(0x00bc7d)
+            .addTextDisplayComponents(text(`## DID ${done.did} configurado`))
+            .addSeparatorComponents(new SeparatorBuilder())
+            .addTextDisplayComponents(
+                text(describeConfigured(done, interaction.user.id, Date.now())),
+            )
+        const key = numberKey(done.did)
+        if (done.sip && key) {
+            container.addActionRowComponents(
+                new ActionRowBuilder<ButtonBuilder>().addComponents(
+                    copyButton(key, 0),
+                ),
+            )
+        }
+        await click
+            .editReply({
+                components: [container],
+                flags: MessageFlags.IsComponentsV2,
+            })
+            .catch((error) =>
+                console.error(
+                    `DID ${done.did} configurado, mas a resposta no Discord falhou:`,
+                    error,
+                ),
+            )
+    }
+
     // O segredo não viaja no custom_id (visível ao cliente): relê do Magnus e responde só a quem clicou
     const handleLogin = async (interaction: ButtonInteraction) => {
         const denied = refusal(interaction)
@@ -610,6 +873,14 @@ export const startBot = async (config: BotConfig, buffer: InviteBuffer) => {
 
     // Erro na interação não pode virar unhandled rejection: derrubaria o processo e perderia a janela de INVITEs
     client.on(Events.InteractionCreate, async (interaction) => {
+        if (interaction.isAutocomplete()) {
+            if (interaction.commandName !== "configurar") return
+            await handleAutocomplete(interaction).catch(async (error) => {
+                console.error("Falha no autocomplete:", error)
+                await interaction.respond([]).catch(() => {})
+            })
+            return
+        }
         const isCommand =
             interaction.isChatInputCommand() &&
             COMMAND_NAMES.has(interaction.commandName)
@@ -622,6 +893,8 @@ export const startBot = async (config: BotConfig, buffer: InviteBuffer) => {
                     await handleInativar(interaction)
                 else if (interaction.commandName === "ativar")
                     await handleAtivar(interaction)
+                else if (interaction.commandName === "configurar")
+                    await handleConfigurar(interaction)
                 else await handleNumero(interaction)
             } else if (interaction.isButton()) await handleLogin(interaction)
         } catch (error) {
