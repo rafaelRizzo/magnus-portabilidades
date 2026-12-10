@@ -1,0 +1,151 @@
+// Integração do /configurar contra um MariaDB/MySQL real. Fica desligado sem MAGNUS_TEST_DB_URL.
+// CUIDADO: apaga e recria as tabelas pkg_* do banco apontado. Por isso só roda no banco chamado portab_test.
+// Ex: docker run -d --rm -e MARIADB_ROOT_PASSWORD=test -e MARIADB_DATABASE=portab_test -p 127.0.0.1:33307:3306 mariadb:10.11 --sql-mode=NO_ENGINE_SUBSTITUTION
+//     MAGNUS_TEST_DB_URL=mysql://root:test@127.0.0.1:33307/portab_test bun test provision.integration
+import { beforeEach, describe, expect, test } from "bun:test"
+import { SQL } from "bun"
+import { createProvisioner, ProvisionError } from "../provision"
+
+const url = process.env.MAGNUS_TEST_DB_URL
+
+// Subconjunto das colunas reais do Magnus, todas InnoDB. Dados fictícios.
+const SCHEMA = [
+    "DROP TABLE IF EXISTS pkg_did_use, pkg_did_destination, pkg_did, pkg_sip, pkg_user",
+    `CREATE TABLE pkg_user (id INT PRIMARY KEY AUTO_INCREMENT, username VARCHAR(50), credit DECIMAL(15,5) NOT NULL DEFAULT 0) ENGINE=InnoDB`,
+    `CREATE TABLE pkg_sip (id INT PRIMARY KEY AUTO_INCREMENT, id_user INT NOT NULL, name VARCHAR(80) NOT NULL UNIQUE, accountcode VARCHAR(30) NOT NULL, defaultuser VARCHAR(80) NOT NULL, secret VARCHAR(80) NOT NULL, callerid VARCHAR(80) NULL, host VARCHAR(31) NOT NULL DEFAULT 'dynamic', context VARCHAR(80) NOT NULL DEFAULT 'billing', nat VARCHAR(30) NOT NULL DEFAULT 'force_rport') ENGINE=InnoDB`,
+    `CREATE TABLE pkg_did (id INT PRIMARY KEY AUTO_INCREMENT, id_user INT NULL, activated INT NOT NULL DEFAULT 1, reserved TINYINT NULL DEFAULT 0, did CHAR(50) NOT NULL UNIQUE) ENGINE=InnoDB`,
+    `CREATE TABLE pkg_did_destination (id INT PRIMARY KEY AUTO_INCREMENT, id_user INT NOT NULL, id_ivr INT NULL, id_sip INT NULL, id_queue INT NULL, id_did INT NOT NULL, destination VARCHAR(120) NOT NULL, context TEXT NULL, priority INT NOT NULL DEFAULT 0, activated INT NOT NULL DEFAULT 1, voip_call INT NULL DEFAULT 0) ENGINE=InnoDB`,
+    `CREATE TABLE pkg_did_use (id INT PRIMARY KEY AUTO_INCREMENT, id_user INT NULL, id_did INT NULL, reservationdate TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP, releasedate TIMESTAMP NOT NULL DEFAULT '0000-00-00 00:00:00', status INT NULL DEFAULT 0, month_payed INT NULL DEFAULT 0) ENGINE=InnoDB`,
+    "INSERT INTO pkg_user (id, username, credit) VALUES (1, 'demo', 12.5), (2, 'outro', 3)",
+    "INSERT INTO pkg_did (id, id_user, activated, reserved, did) VALUES (1, NULL, 0, 0, '551100000001'), (2, NULL, 1, 0, '551100000002'), (3, 1, 1, 1, '551100000003'), (4, NULL, 1, 0, '551100000004')",
+    "INSERT INTO pkg_sip (id, id_user, name, accountcode, defaultuser, secret) VALUES (1, 2, '551100000004', 'outro', '551100000004', 'x')",
+]
+
+describe.skipIf(!url)("configurar no MySQL real", () => {
+    const admin = new SQL(url as string)
+    const provisioner = createProvisioner(url as string)
+
+    beforeEach(async () => {
+        // Trava de segurança: nunca recria tabelas em um banco que não seja o de teste
+        if (new URL(url as string).pathname !== "/portab_test") {
+            throw new Error(
+                "MAGNUS_TEST_DB_URL deve apontar para o banco portab_test",
+            )
+        }
+        for (const statement of SCHEMA) await admin.unsafe(statement)
+    })
+
+    const ready = async (digits: string) => {
+        const preview = await provisioner.preview(digits)
+        if (preview.kind !== "ready") throw new Error(preview.kind)
+        return preview
+    }
+
+    test("cria conta SIP, liga o DID, abre o uso e grava o destino", async () => {
+        const { target, sip } = await ready("551100000001")
+        expect(sip).toBeNull()
+        const done = await provisioner.run(
+            target,
+            1,
+            { kind: "sip" },
+            "551100000001",
+        )
+        expect(done.sip).toMatchObject({ name: "551100000001", created: true })
+        expect(done.sip?.secret).toMatch(/^[A-HJ-NP-Za-km-z2-9]{16}$/)
+
+        const [account] =
+            await admin`SELECT * FROM pkg_sip WHERE name = '551100000001'`
+        expect(account).toMatchObject({
+            id_user: 1,
+            accountcode: "demo",
+            defaultuser: "551100000001",
+            secret: done.sip?.secret,
+            host: "dynamic",
+        })
+        const [did] = await admin`SELECT * FROM pkg_did WHERE id = 1`
+        expect(did).toMatchObject({ id_user: 1, reserved: 1, activated: 1 })
+        const [use] = await admin`SELECT * FROM pkg_did_use WHERE id_did = 1`
+        expect(use).toMatchObject({ id_user: 1, status: 1, month_payed: 0 })
+        const [dest] =
+            await admin`SELECT * FROM pkg_did_destination WHERE id_did = 1`
+        expect(dest).toMatchObject({
+            id_user: 1,
+            id_sip: account?.id,
+            voip_call: 1,
+            activated: 1,
+        })
+        // Saldo do cliente intacto
+        const [user] = await admin`SELECT credit FROM pkg_user WHERE id = 1`
+        expect(Number(user?.credit)).toBe(12.5)
+    })
+
+    test("destino por IP não cria conta SIP", async () => {
+        const { target } = await ready("551100000002")
+        const done = await provisioner.run(
+            target,
+            1,
+            { kind: "ip", ip: "192.0.2.10" },
+            "551100000002",
+        )
+        expect(done.sip).toBeUndefined()
+        const [dest] =
+            await admin`SELECT * FROM pkg_did_destination WHERE id_did = 2`
+        expect(dest).toMatchObject({
+            voip_call: 11,
+            destination: "192.0.2.10",
+            id_sip: null,
+        })
+        expect((await admin`SELECT id FROM pkg_sip`).length).toBe(1)
+    })
+
+    test("DID ocupado e inexistente são recusados na prévia", async () => {
+        expect(await provisioner.preview("551100000003")).toMatchObject({
+            kind: "busy",
+            owner: "demo",
+        })
+        expect(await provisioner.preview("551199999999")).toEqual({
+            kind: "none",
+        })
+    })
+
+    test("conta SIP de outra empresa: recusa e desfaz tudo", async () => {
+        const { target } = await ready("551100000004")
+        await expect(
+            provisioner.run(target, 1, { kind: "sip" }, "551100000004"),
+        ).rejects.toBeInstanceOf(ProvisionError)
+        const [did] = await admin`SELECT * FROM pkg_did WHERE id = 4`
+        expect(did).toMatchObject({ id_user: null, reserved: 0 })
+        expect((await admin`SELECT id FROM pkg_did_destination`).length).toBe(0)
+        expect((await admin`SELECT id FROM pkg_did_use`).length).toBe(0)
+    })
+
+    test("falha no meio desfaz a conta SIP criada", async () => {
+        const { target } = await ready("551100000001")
+        await admin.unsafe(
+            "ALTER TABLE pkg_did_destination ADD CONSTRAINT never CHECK (id_did < 0)",
+        )
+        await expect(
+            provisioner.run(target, 1, { kind: "sip" }, "551100000001"),
+        ).rejects.toThrow()
+        expect(
+            (await admin`SELECT id FROM pkg_sip WHERE name = '551100000001'`)
+                .length,
+        ).toBe(0)
+        expect(
+            await admin`SELECT id_user, reserved FROM pkg_did WHERE id = 1`,
+        ).toEqual([{ id_user: null, reserved: 0 }])
+    })
+
+    test("DID que mudou depois da confirmação é recusado", async () => {
+        const { target } = await ready("551100000002")
+        await admin`UPDATE pkg_did SET id_user = 2, reserved = 1 WHERE id = 2`
+        await expect(
+            provisioner.run(
+                target,
+                1,
+                { kind: "ip", ip: "192.0.2.10" },
+                "551100000002",
+            ),
+        ).rejects.toThrow("mudou")
+    })
+})
