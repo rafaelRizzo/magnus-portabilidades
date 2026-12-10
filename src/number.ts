@@ -7,7 +7,8 @@ export const numberKey = (raw: string): string | null => {
         (digits.length === 12 || digits.length === 13) &&
         digits.startsWith("55")
     ) {
-        digits = digits.slice(2)
+        // 55 + 0800 (ex: 5508007311900): o 0 do 0800 sobra depois do DDI
+        digits = digits.slice(2).replace(/^0+/, "")
     }
     return digits.length >= 10
         ? `55${digits.slice(0, 2)}${digits.slice(-8)}`

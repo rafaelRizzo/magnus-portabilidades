@@ -445,6 +445,7 @@ export const startBot = async (config: BotConfig, buffer: InviteBuffer) => {
                     reserved: done.reserved,
                     destinations: done.destinations,
                 },
+                deletedSips: done.deletedSips,
             }),
         )
         await click

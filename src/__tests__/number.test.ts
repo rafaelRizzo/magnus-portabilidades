@@ -20,7 +20,12 @@ describe("numberKey", () => {
     })
 
     test("0800 aceita com ou sem 55 e 0", () => {
-        for (const raw of ["8003533000", "08003533000", "558003533000"])
+        for (const raw of [
+            "8003533000",
+            "08003533000",
+            "558003533000",
+            "5508003533000",
+        ])
             expect(numberKey(raw)).toBe("558003533000")
     })
 
