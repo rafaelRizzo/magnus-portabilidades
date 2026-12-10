@@ -236,7 +236,7 @@ export const startBot = async (config: BotConfig, buffer: InviteBuffer) => {
                                   {
                                       name: "empresa",
                                       description:
-                                          "Escolha uma empresa da lista",
+                                          "Digite usuário ou nome para filtrar (a lista mostra só as 24 primeiras)",
                                       type: ApplicationCommandOptionType.String as const,
                                       required: true,
                                       autocomplete: true,
@@ -244,7 +244,7 @@ export const startBot = async (config: BotConfig, buffer: InviteBuffer) => {
                                   {
                                       name: "destino",
                                       description:
-                                          "Conta SIP (55ddd+número, criada se não existir) ou um IP",
+                                          "Conta SIP da lista ou um IP: digite o IPv4 e escolha a opção",
                                       type: ApplicationCommandOptionType.String as const,
                                       required: true,
                                       autocomplete: true,
@@ -657,11 +657,12 @@ export const startBot = async (config: BotConfig, buffer: InviteBuffer) => {
                 ),
                 value: `id:${c.id}`,
             }))
-            // O Discord só mostra 25 opções e não pagina: avisa que há mais e manda filtrar digitando
+            // O Discord só mostra 25 opções, não pagina e não tem opção não selecionável. O aviso fica no fim (Tab/Enter pegam a primeira)
+            // e, se escolhido, devolve o próprio texto digitado: o campo não muda.
             if (total > items.length) {
-                choices.unshift({
+                choices.push({
                     name: `🔎 Mostrando ${items.length} de ${total}. Digite parte do nome ou usuário para filtrar`,
-                    value: MORE_HINT,
+                    value: typed && typed.length <= 100 ? typed : MORE_HINT,
                 })
             }
             await interaction.respond(choices)
