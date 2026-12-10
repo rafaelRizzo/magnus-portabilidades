@@ -1,5 +1,5 @@
 // Parser linha a linha da saída de `tcpdump -n -A` para INVITEs SIP.
-// shortcut: só lê Request-URI, From e Call-ID em forma longa, sem P-Asserted-Identity nem forma compacta.
+// shortcut: só lê Request-URI, From e Call-ID (formas longa e compacta f:/i:), sem P-Asserted-Identity.
 export type ParsedInvite = {
     called: string
     from: string
@@ -10,8 +10,9 @@ export type ParsedInvite = {
 const PACKET = /^\d{2}:\d{2}:\d{2}\.\d+\s/
 const INVITE =
     /^\d{2}:\d{2}:\d{2}\.\d+\s+\S+\s+(?:In\s+)?IP\s+(\d+\.\d+\.\d+\.\d+)\.\d+\s+>.*?SIP:\s+INVITE\s+sip:([^@;\s]+)@/
-const FROM = /^From:.*?sip:([^@>;\s]+)@/i
-const CALL_ID = /^Call-ID:\s*(\S+)/i
+// Forma compacta (RFC 3261): f = From, i = Call-ID. Algumas operadoras (ex: Sonus) mandam só ela.
+const FROM = /^(?:From|f)\s*:.*?sip:([^@>;\s]+)@/i
+const CALL_ID = /^(?:Call-ID|i)\s*:\s*(\S+)/i
 
 export const createInviteParser = (
     onInvite: (invite: ParsedInvite) => void,

@@ -22,6 +22,16 @@ Call-ID: call-id-exemplo-2
 CSeq: 10637 INVITE
 `
 
+const COMPACT = `10:12:36.245343 eth0  In  IP 192.0.2.60.5060 > 203.0.113.10.5060: SIP: INVITE sip:5508004741717@203.0.113.10 SIP/2.0
+E....!@.9.k|4C............s.INVITE sip:5508004741717@203.0.113.10 SIP/2.0
+v: SIP/2.0/UDP 192.0.2.60:5060;branch=z9hG4bK0456.95076705.0
+t: 5508004741717 <sip:5508004741717@203.0.113.10>
+f: 11999990001 <sip:11999990001@198.51.100.9>;tag=tag-exemplo-3
+CSeq: 827018 INVITE
+i: call-id-exemplo-3@UAC
+l: 259
+`
+
 const parse = (text: string) => {
     const invites: ParsedInvite[] = []
     const feed = createInviteParser((invite) => invites.push(invite))
@@ -57,5 +67,16 @@ From: <sip:552231990003@example.com>
 Call-ID: abc
 `
         expect(parse(`${truncated}\n${register}`)).toEqual([])
+    })
+
+    test("lê headers na forma compacta f: e i:", () => {
+        expect(parse(COMPACT)).toEqual([
+            {
+                called: "5508004741717",
+                from: "11999990001",
+                srcIp: "192.0.2.60",
+                callId: "call-id-exemplo-3@UAC",
+            },
+        ])
     })
 })
