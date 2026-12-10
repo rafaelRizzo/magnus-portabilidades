@@ -4,6 +4,7 @@
 //     MAGNUS_TEST_DB_URL=mysql://root:test@127.0.0.1:33307/portab_test bun test provision.integration
 import { beforeEach, describe, expect, test } from "bun:test"
 import { SQL } from "bun"
+import { createCompanies, MAX_CHOICES } from "../configure"
 import { createProvisioner, ProvisionError } from "../provision"
 
 const url = process.env.MAGNUS_TEST_DB_URL
@@ -11,7 +12,7 @@ const url = process.env.MAGNUS_TEST_DB_URL
 // Subconjunto das colunas reais do Magnus, todas InnoDB. Dados fictícios.
 const SCHEMA = [
     "DROP TABLE IF EXISTS pkg_did_use, pkg_did_destination, pkg_did, pkg_sip, pkg_trunk_group, pkg_user",
-    `CREATE TABLE pkg_user (id INT PRIMARY KEY AUTO_INCREMENT, username VARCHAR(50), credit DECIMAL(15,5) NOT NULL DEFAULT 0) ENGINE=InnoDB`,
+    `CREATE TABLE pkg_user (id INT PRIMARY KEY AUTO_INCREMENT, username VARCHAR(50), firstname VARCHAR(50) NULL, lastname VARCHAR(50) NULL, company_name VARCHAR(50) NULL, credit DECIMAL(15,5) NOT NULL DEFAULT 0) ENGINE=InnoDB`,
     "CREATE TABLE pkg_trunk_group (id INT PRIMARY KEY AUTO_INCREMENT, name VARCHAR(50) NOT NULL) ENGINE=InnoDB",
     `CREATE TABLE pkg_sip (id INT PRIMARY KEY AUTO_INCREMENT, id_user INT NOT NULL, name VARCHAR(80) NOT NULL UNIQUE, accountcode VARCHAR(30) NOT NULL, defaultuser VARCHAR(80) NOT NULL, secret VARCHAR(80) NOT NULL, callerid VARCHAR(80) NULL, id_trunk_group INT NULL, disallow VARCHAR(100) NULL, allow VARCHAR(100) NULL, host VARCHAR(31) NOT NULL DEFAULT 'dynamic', videosupport VARCHAR(5) NULL, nat VARCHAR(50) NULL, directmedia VARCHAR(10) NULL, qualify VARCHAR(5) NULL, context VARCHAR(80) NOT NULL DEFAULT 'billing', dtmfmode VARCHAR(20) NULL, insecure VARCHAR(20) NULL, type VARCHAR(10) NULL, allowtransfer VARCHAR(5) NULL, ringfalse INT NULL, calllimit INT NULL, record_call INT NULL, techprefix INT NULL) ENGINE=InnoDB`,
     `CREATE TABLE pkg_did (id INT PRIMARY KEY AUTO_INCREMENT, id_user INT NULL, activated INT NOT NULL DEFAULT 1, reserved TINYINT NULL DEFAULT 0, did CHAR(50) NOT NULL UNIQUE) ENGINE=InnoDB`,
@@ -115,6 +116,76 @@ describe.skipIf(!url)("configurar no MySQL real", () => {
             id_sip: null,
         })
         expect((await admin`SELECT id FROM pkg_sip`).length).toBe(1)
+    })
+
+    test("busca de empresas limita as opções e informa o total", async () => {
+        const companies = createCompanies(url as string)
+        for (let i = 0; i < 30; i++) {
+            await admin`INSERT INTO pkg_user (username) VALUES (${`emp${i}`})`
+        }
+        const many = await companies.search("emp")
+        expect(many.items).toHaveLength(MAX_CHOICES)
+        expect(many.total).toBe(30)
+        const few = await companies.search("outro")
+        expect(few).toMatchObject({ total: 1 })
+        expect(few.items[0]?.username).toBe("outro")
+        // % e _ digitados não viram curinga
+        expect((await companies.search("%")).total).toBe(0)
+    })
+
+    test("lista as contas SIP da empresa, com a exata primeiro", async () => {
+        const companies = createCompanies(url as string)
+        await admin`INSERT INTO pkg_sip (id_user, name, accountcode, defaultuser, secret) VALUES (1, '5511ABC', 'demo', '5511ABC', 'x'), (1, '5511', 'demo', '5511', 'x'), (2, '5511OUTRO', 'outro', '5511OUTRO', 'x')`
+        expect(await companies.sipAccounts(1, "5511")).toEqual([
+            "5511",
+            "5511ABC",
+        ])
+        expect(await companies.sipAccounts(1, "")).toEqual(["5511", "5511ABC"])
+        expect(await companies.sipAccounts(1, "OUTRO")).toEqual([])
+    })
+
+    test("destino em conta SIP existente da empresa não cria conta nova", async () => {
+        await admin`INSERT INTO pkg_sip (id_user, name, accountcode, defaultuser, secret) VALUES (1, '5511ABC', 'demo', '5511ABC', 'x')`
+        const { target } = await ready("551100000001")
+        const done = await provisioner.run(
+            target,
+            1,
+            { kind: "account", name: "5511ABC" },
+            "551100000001",
+        )
+        expect(done.sip).toEqual({ name: "5511ABC", created: false })
+        expect(
+            (await admin`SELECT id FROM pkg_sip WHERE id_user = 1`).length,
+        ).toBe(1)
+        const [dest] =
+            await admin`SELECT * FROM pkg_did_destination WHERE id_did = 1`
+        expect(dest).toMatchObject({
+            voip_call: 10,
+            context: "exten => _X.,1,Dial(SIP/5511ABC/${EXTEN})",
+        })
+    })
+
+    test("conta SIP escolhida de outra empresa ou inexistente é recusada", async () => {
+        const { target } = await ready("551100000001")
+        await expect(
+            provisioner.run(
+                target,
+                1,
+                { kind: "account", name: "551100000004" },
+                "551100000001",
+            ),
+        ).rejects.toThrow("outra empresa")
+        await expect(
+            provisioner.run(
+                target,
+                1,
+                { kind: "account", name: "NAOEXISTE" },
+                "551100000001",
+            ),
+        ).rejects.toThrow("não encontrada")
+        expect(await admin`SELECT id_user FROM pkg_did WHERE id = 1`).toEqual([
+            { id_user: null },
+        ])
     })
 
     test("DID ocupado e inexistente são recusados na prévia", async () => {

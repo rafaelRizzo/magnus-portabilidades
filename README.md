@@ -234,7 +234,7 @@ Para configurar um DID livre (o bot não cria DID nem empresa):
 ```
 
 - **empresa**: só as que já existem no Magnus (autocomplete por usuário, nome ou empresa).
-- **destino**: *Conta SIP* usa a conta chamada `55DDDnúmero` se existir (e for da mesma empresa) ou cria uma com senha aleatória. Ou um IPv4.
+- **destino**: a primeira opção é *Conta SIP 55DDDnúmero* (usa se existir e for da mesma empresa, senão cria com senha aleatória). Depois vêm as contas SIP já existentes da empresa escolhida (digite para filtrar). Para IP, digite um IPv4 (ex: `192.0.2.10`) e escolha a opção `IP ...`; vira o tipo *Multiplos IPs*.
 - Depois do botão de confirmação, liga o DID à empresa, reserva e ativa, abre o uso e grava o destino, tudo numa transação. DID com dono ou reservado é recusado: use o `/inativar` antes.
 - O destino de conta SIP é gravado como o Magnus faz: tipo **Contexto** com `exten => _X.,1,Dial(SIP/55DDDnúmero/${EXTEN})`.
 - A senha da conta nova não aparece no canal nem no log: chega numa mensagem efêmera, só para quem configurou.
