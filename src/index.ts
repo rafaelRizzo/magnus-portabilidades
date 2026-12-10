@@ -28,8 +28,11 @@ const refresher = createRefresher({
     refresh: () => carriers.refresh(),
     onDone: () => ingest.recheck(),
 })
-const ingest = createIngest(buffer, carriers, (ip) =>
-    refresher.notifyUnknown(ip),
+const ingest = createIngest(
+    buffer,
+    carriers,
+    (ip) => refresher.notifyUnknown(ip),
+    env.DEBUG_INVITES ? (line) => console.log(line) : undefined,
 )
 setInterval(() => void refresher.run(), 60_000)
 

@@ -138,6 +138,7 @@ Copie `.env.example` para `.env` e preencha:
 | Variável | Obrigatória | Descrição |
 |---|---|---|
 | `SERVER_IP` | sim | IP do servidor Magnus, destino dos INVITEs na porta 5060 |
+| `DEBUG_INVITES` | não | `1` loga cada INVITE lido (origem, número chamado, chave e se a origem é operadora). Só para diagnóstico: loga também INVITEs de clientes |
 | `SIP_HOST` | não | Domínio SIP mostrado em `Host` no *Copiar dados* (ex: `sip.exemplo.com.br`). Se vazio, usa o `SERVER_IP` |
 | `API_TOKEN` | sim | Token Bearer da API local, mínimo 16 caracteres (`openssl rand -hex 32`) |
 | `API_PORT` | não | Porta da API local, padrão `3100` |

@@ -12,6 +12,7 @@ export const createIngest = (
     buffer: InviteBuffer,
     carriers: { has(ip: string): boolean },
     onUnknownIp?: (ip: string) => void,
+    debug?: (line: string) => void,
 ) => {
     // Map mantém ordem de inserção: o mais antigo fica na frente e sai primeiro
     const pending = new Map<string, { invite: ParsedInvite; at: number }>()
@@ -22,6 +23,9 @@ export const createIngest = (
     }
 
     const feed = createInviteParser((invite) => {
+        debug?.(
+            `INVITE origem=${invite.srcIp} chamado=${invite.called} chave=${numberKey(invite.called)} operadora=${carriers.has(invite.srcIp)}`,
+        )
         // INVITE de cliente não prova entrega: só conta o que vem de IP de operadora
         if (carriers.has(invite.srcIp)) return accept(invite)
         pending.delete(invite.callId)
