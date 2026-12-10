@@ -19,7 +19,6 @@ import {
 import type { InviteBuffer, InviteEvent } from "./buffer"
 import {
     type Companies,
-    MORE_HINT,
     parseCompany,
     parseConfigureDid,
     parseDestination,
@@ -649,22 +648,14 @@ export const startBot = async (config: BotConfig, buffer: InviteBuffer) => {
         const focused = interaction.options.getFocused(true)
         const typed = focused.value.trim()
         if (focused.name === "empresa") {
-            const { items, total } = await config.companies.search(typed)
-            const choices = items.map((c) => ({
+            const found = await config.companies.search(typed)
+            const choices = found.map((c) => ({
                 name: `${c.username}${c.name ? ` - ${c.name}` : ""}`.slice(
                     0,
                     100,
                 ),
                 value: `id:${c.id}`,
             }))
-            // O Discord só mostra 25 opções, não pagina e não tem opção não selecionável. O aviso fica no fim (Tab/Enter pegam a primeira)
-            // e, se escolhido, devolve o próprio texto digitado: o campo não muda.
-            if (total > items.length) {
-                choices.push({
-                    name: `🔎 Mostrando ${items.length} de ${total}. Digite parte do nome ou usuário para filtrar`,
-                    value: typed && typed.length <= 100 ? typed : MORE_HINT,
-                })
-            }
             await interaction.respond(choices)
             return
         }
@@ -748,12 +739,6 @@ export const startBot = async (config: BotConfig, buffer: InviteBuffer) => {
         const choice = parseCompany(
             interaction.options.getString("empresa", true),
         )
-        if (choice?.kind === "hint") {
-            await fail(
-                "Essa opção é só um aviso. Digite parte do nome ou usuário da empresa e escolha uma da lista.",
-            )
-            return
-        }
         if (!choice) {
             await fail("Empresa inválida. Escolha uma da lista.")
             return
@@ -763,7 +748,7 @@ export const startBot = async (config: BotConfig, buffer: InviteBuffer) => {
         const match =
             choice.kind === "existing"
                 ? await config.companies.byId(choice.id)
-                : (await config.companies.search(choice.text)).items.find(
+                : (await config.companies.search(choice.text)).find(
                       (c) =>
                           c.username.toLowerCase() ===
                               choice.text.toLowerCase() ||
