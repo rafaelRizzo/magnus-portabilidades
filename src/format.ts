@@ -189,9 +189,27 @@ export const describeAmbiguous = (dids: string[]) =>
         "-# Digite o número exatamente como está guardado no Magnus.",
     ].join("\n")
 
+// Linha do resultado: se o Asterisk recarregou depois da gravação (nada quando não se aplica)
+const describeAsterisk = (applied: boolean | undefined) =>
+    applied === undefined
+        ? []
+        : [
+              row(
+                  "Asterisk",
+                  applied
+                      ? "recarregado"
+                      : "⚠ gravado no Magnus, mas o reload falhou: veja o log do serviço",
+              ),
+          ]
+
 // Resultado que fica no canal: quem fez, quando e o que existia antes
 export const describeInactivated = (
-    target: Target & { deletedSips?: string[]; keptSips?: string[] },
+    target: Target & {
+        deletedSips?: string[]
+        keptSips?: string[]
+        // true se o Asterisk recarregou, false se falhou, ausente se não se aplica
+        asterisk?: boolean | undefined
+    },
     userId: string,
     at: number,
     reason: string,
@@ -207,6 +225,7 @@ export const describeInactivated = (
         ...(target.keptSips?.length
             ? [row("Conta SIP mantida", names(target.keptSips))]
             : []),
+        ...describeAsterisk(target.asterisk),
         `-# <t:${ts}:F> (<t:${ts}:R>)`,
     ].join("\n")
 }
@@ -243,6 +262,8 @@ export const describeConfigured = (
         dist?: string | null
         destination: Destination
         sip?: { name: string; created: boolean } | undefined
+        // Conta nova: true se o Asterisk recarregou, false se falhou, ausente se não se aplica
+        asterisk?: boolean | undefined
     },
     userId: string,
     at: number,
@@ -262,6 +283,7 @@ export const describeConfigured = (
                 ? `IP ${escapeMarkdown(done.destination.ip)}`
                 : `Contexto, Dial da conta SIP ${escapeMarkdown(done.sip?.name ?? "")} (${done.sip?.created ? "criada agora" : "já existia"})`,
         ),
+        ...describeAsterisk(done.asterisk),
         `-# <t:${ts}:F> (<t:${ts}:R>)`,
     ].join("\n")
 }

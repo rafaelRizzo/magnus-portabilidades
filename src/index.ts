@@ -1,4 +1,6 @@
 // Entrada: liga coletor (tcpdump), buffer, API local e bot Discord no mesmo processo.
+
+import { createAsteriskApplier } from "./asterisk"
 import { startBot } from "./bot"
 import { createInviteBuffer } from "./buffer"
 import { createCarriers } from "./carriers"
@@ -69,6 +71,9 @@ await startBot(
             : undefined,
         provisioner: env.MAGNUS_DB_URL
             ? createProvisioner(env.MAGNUS_DB_URL)
+            : undefined,
+        applyAsterisk: env.MAGNUS_APPLY_SCRIPT
+            ? createAsteriskApplier(env.MAGNUS_APPLY_SCRIPT)
             : undefined,
         inactivator: env.MAGNUS_DB_URL
             ? createInactivator(env.MAGNUS_DB_URL)

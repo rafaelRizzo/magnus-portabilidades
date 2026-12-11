@@ -16,6 +16,7 @@ import {
     SeparatorBuilder,
     TextDisplayBuilder,
 } from "discord.js"
+import type { ApplyPart, AsteriskApplier } from "./asterisk"
 import type { InviteBuffer, InviteEvent } from "./buffer"
 import {
     type Companies,
@@ -91,6 +92,8 @@ type BotConfig = {
     // /configurar só existe com o Magnus configurado
     companies?: Companies | undefined
     provisioner?: Provisioner | undefined
+    // Conta SIP e dialplan de DID só valem no Asterisk depois de regenerar os .conf do Magnus
+    applyAsterisk?: AsteriskApplier | undefined
     sipHost: string
 }
 
@@ -377,6 +380,16 @@ export const startBot = async (config: BotConfig, buffer: InviteBuffer) => {
         return { input, reason }
     }
 
+    // Roda a regeneração pedida (se houver e se estiver configurada). Falha não desfaz nada: vai para o log e para o card.
+    const applyAsterisk = async (parts: ApplyPart[], label: string) => {
+        if (!parts.length || !config.applyAsterisk) return undefined
+        const result = await config.applyAsterisk(parts)
+        if (!result.ok) {
+            console.error(`${label}: Asterisk não recarregou:`, result.reason)
+        }
+        return result
+    }
+
     // Confirmação por botão, só de quem pediu. Devolve o clique de confirmar, ou null (expirou ou cancelou, já respondido)
     const confirm = async (
         interaction: ChatInputCommandInteraction,
@@ -519,6 +532,13 @@ export const startBot = async (config: BotConfig, buffer: InviteBuffer) => {
             })
         if (!done) return
 
+        // Conta SIP apagada só sai do Asterisk depois de regenerar os .conf (o Magnus faz o mesmo ao apagar pela tela).
+        // O dialplan do DID não precisa: sem destino no banco o contexto antigo fica inalcançável, e a tela Liberar DID também não o regenera.
+        const applied = await applyAsterisk(
+            done.deletedSips.length ? ["sip"] : [],
+            `DID ${done.did}`,
+        )
+
         console.log(
             JSON.stringify({
                 event: "did_inativado",
@@ -534,6 +554,7 @@ export const startBot = async (config: BotConfig, buffer: InviteBuffer) => {
                 },
                 deletedSips: done.deletedSips,
                 keptSips: done.keptSips,
+                asterisk: applied && (applied.ok ? "ok" : applied.reason),
             }),
         )
         await click
@@ -548,7 +569,7 @@ export const startBot = async (config: BotConfig, buffer: InviteBuffer) => {
                         .addTextDisplayComponents(
                             text(
                                 describeInactivated(
-                                    done,
+                                    { ...done, asterisk: applied?.ok },
                                     interaction.user.id,
                                     Date.now(),
                                     reason,
@@ -887,6 +908,15 @@ export const startBot = async (config: BotConfig, buffer: InviteBuffer) => {
             })
         if (!done) return
 
+        // O Asterisk só enxerga conta nova e destino Contexto depois de regenerar os .conf do Magnus
+        const applied = await applyAsterisk(
+            [
+                ...(done.sip?.created ? (["sip"] as const) : []),
+                ...(done.destination.kind !== "ip" ? (["did"] as const) : []),
+            ],
+            `DID ${done.did}`,
+        )
+
         // Sem a senha no log
         console.log(
             JSON.stringify({
@@ -900,6 +930,7 @@ export const startBot = async (config: BotConfig, buffer: InviteBuffer) => {
                     name: done.sip.name,
                     created: done.sip.created,
                 },
+                asterisk: applied && (applied.ok ? "ok" : applied.reason),
             }),
         )
         const container = new ContainerBuilder()
@@ -909,7 +940,12 @@ export const startBot = async (config: BotConfig, buffer: InviteBuffer) => {
             .addTextDisplayComponents(
                 text(
                     describeConfigured(
-                        { ...done, company, dist: match.dist },
+                        {
+                            ...done,
+                            company,
+                            dist: match.dist,
+                            asterisk: applied?.ok,
+                        },
                         interaction.user.id,
                         Date.now(),
                     ),

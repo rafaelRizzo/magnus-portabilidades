@@ -125,4 +125,19 @@ describe("cards do /configurar", () => {
             describeConfigured({ ...done, dist: null }, "123", 0),
         ).not.toContain("Dist")
     })
+    test("resultado mostra se o Asterisk recarregou a conta nova", () => {
+        const done = {
+            did: plan.did,
+            didCreated: false,
+            company: plan.company,
+            destination: { kind: "ip", ip: "192.0.2.10" } as const,
+        }
+        expect(describeConfigured(done, "123", 0)).not.toContain("Asterisk")
+        expect(
+            describeConfigured({ ...done, asterisk: true }, "123", 0),
+        ).toContain("recarregado")
+        expect(
+            describeConfigured({ ...done, asterisk: false }, "123", 0),
+        ).toContain("reload falhou")
+    })
 })
