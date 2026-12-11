@@ -240,7 +240,7 @@ Para configurar um DID (o bot cria o DID se o número ainda não existir, mas nu
 - **destino**: a primeira opção é *Conta SIP 55DDDnúmero* (usa se existir e for da mesma empresa, senão cria com senha aleatória). Depois vêm as contas SIP já existentes da empresa escolhida (digite para filtrar). Para IP, digite um IPv4 (ex: `192.0.2.10`) e escolha a opção `IP ...`; vira o tipo *Multiplos IPs*.
 - Depois do botão de confirmação, liga o DID à empresa, reserva e ativa, abre o uso e grava o destino, tudo numa transação. DID que já tem dono ou está reservado é recusado: use o `/inativar` antes.
 - O destino de conta SIP é gravado como o Magnus faz: tipo **Contexto** com `exten => _X.,1,Dial(SIP/55DDDnúmero/${EXTEN})`.
-- **Asterisk**: o Magnus gera os `.conf` das contas SIP (`generateSipPeers`, que já recarrega o SIP) e o dialplan dos DIDs tipo Contexto (`writeDidContext`, que já recarrega o dialplan) a partir do banco só quando salva pela tela, e este Asterisk não usa realtime. Sem isso, conta criada pelo bot não registra e o DID segue roteando pelo arquivo antigo. Aponte `MAGNUS_APPLY_SCRIPT` para `deploy/regenerate-asterisk.sh` e o bot roda a geração certa depois de gravar: `sip` quando o `/configurar` cria conta ou o `/inativar` apaga conta, e `did` quando o `/configurar` grava destino Contexto. O `/ativar` não mexe nesses arquivos, e o `/inativar` não regenera o dialplan (a tela Liberar DID do Magnus também não: sem destino no banco o contexto antigo fica inalcançável). Roda uma vez por vez, com o serviço escrevendo em `/etc/asterisk` (root ou `asterisk`). Se falhar, o que foi gravado fica e o card avisa. Teste na VPS: `sh deploy/regenerate-asterisk.sh did` e `sh deploy/regenerate-asterisk.sh sip`.
+- **Asterisk**: o Magnus gera os `.conf` das contas SIP (`generateSipPeers`, que já recarrega o SIP) e o dialplan dos DIDs tipo Contexto (`writeDidContext`, que já recarrega o dialplan) a partir do banco só quando salva pela tela, e este Asterisk não usa realtime. Sem isso, conta criada pelo bot não registra e o DID segue roteando pelo arquivo antigo. Com `MAGNUS_APPLY_DIR` o bot pede a regeneração depois de gravar (veja "Regeneração do Asterisk" abaixo): `sip` quando o `/configurar` cria conta ou o `/inativar` apaga conta, e `did` quando o `/configurar` grava destino Contexto. O `/ativar` não mexe nesses arquivos, e o `/inativar` não regenera o dialplan (a tela Liberar DID do Magnus também não: sem destino no banco o contexto antigo fica inalcançável). Se falhar, o que foi gravado fica e o card avisa.
 - O card do resultado mostra empresa (usuário e nome) e o **dist**, e tem o botão **Copiar dados** para a conta SIP, seja ela nova ou já existente. A senha não aparece no canal nem no log: sai só na resposta efêmera de quem clicou, lida do Magnus na hora do clique (o grant de `SELECT` em `pkg_sip` já cobre).
 
 Também há uma API local, só em `127.0.0.1`:
@@ -291,6 +291,29 @@ journalctl -u magnus-portabilidades -f
 ```
 
 O serviço roda como o usuário `portab`, sem root: a captura raw vem das capabilities `CAP_NET_RAW` e `CAP_NET_ADMIN`, e o `asterisk -rx` usa o socket do Asterisk pelo grupo `asterisk` (confira com `ls -l /var/run/asterisk/asterisk.ctl` que o grupo tem acesso). O `.env` fica `root:root 600`, pois o systemd o lê como root. Na subida ele lê `sip show peers`: se esse comando falhar, o serviço encerra e o systemd tenta de novo.
+
+### Regeneração do Asterisk
+
+O bot roda sem privilégio e **não escreve em `/etc/asterisk`**. Quem regenera os `.conf` é uma unit separada, como root, acionada por arquivo:
+
+1. o bot cria um arquivo vazio `<16 hex>.<sip|did>` em `/var/lib/magnus-apply/requests/` (o único lugar onde ele escreve);
+2. `magnus-apply.path` vê o arquivo e liga `magnus-apply.service`, que roda `deploy/apply-requests.sh`;
+3. o script lê só o **nome** do arquivo (nunca o conteúdo, e não segue link), roda `deploy/regenerate-asterisk.sh sip|did` (as funções `generateSipPeers` e `writeDidContext` do Magnus, via `cron.php`) e grava o resultado em `/var/lib/magnus-apply/results/`, que é do root e o bot só lê;
+4. o bot lê a resposta e mostra no card (`Asterisk: recarregado`, ou o aviso de falha). Sem resposta em 90 s vira falha, e o que foi gravado no banco fica.
+
+Instalação (o `deploy/update.sh` já faz tudo isto quando as units mudam):
+
+```bash
+cp deploy/magnus-apply.path deploy/magnus-apply.service /etc/systemd/system/
+cp deploy/magnus-apply.tmpfiles.conf /etc/tmpfiles.d/magnus-apply.conf
+systemd-tmpfiles --create /etc/tmpfiles.d/magnus-apply.conf
+systemctl daemon-reload
+systemctl enable --now magnus-apply.path
+chmod 755 deploy/apply-requests.sh deploy/regenerate-asterisk.sh
+echo 'MAGNUS_APPLY_DIR=/var/lib/magnus-apply' >> .env && systemctl restart magnus-portabilidades
+```
+
+Travas: o script do root **recusa rodar** se `regenerate-asterisk.sh` ou a pasta `deploy/` não for do root ou aceitar escrita de grupo/outros (mantenha o repositório `root:root`, sem escrita para o `portab`), e nesse caso devolve o erro ao bot em vez de deixar o pedido parado. Teste à mão, como root: `sh deploy/regenerate-asterisk.sh did` e `sh deploy/regenerate-asterisk.sh sip`. Para acompanhar: `journalctl -u magnus-apply -f`.
 
 ### Atualizar
 

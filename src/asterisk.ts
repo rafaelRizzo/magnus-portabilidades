@@ -1,49 +1,59 @@
 // Faz o Asterisk enxergar o que o bot gravou no banco. O Magnus gera os .conf a partir do banco só quando salva pela tela
 // (contas SIP: generateSipPeers; dialplan dos DIDs tipo Contexto: writeDidContext) e este Asterisk não usa realtime.
-// Sem rodar essas gerações, conta nova não registra, e DID/destino alterado continua roteando pelo arquivo antigo.
+// O bot roda sem privilégio, então não gera nada: deixa um pedido em <dir>/requests e a unit magnus-apply (root) o atende,
+// devolvendo a resposta em <dir>/results. Veja deploy/apply-requests.sh.
+import { randomBytes } from "node:crypto"
+import { readFile, writeFile } from "node:fs/promises"
+
 export type ApplyPart = "sip" | "did"
 export type ApplyResult = { ok: true } | { ok: false; reason: string }
 export type AsteriskApplier = (parts: ApplyPart[]) => Promise<ApplyResult>
 
-// Devolve null se saiu com 0, senão o motivo curto
-const exec = async (cmd: string[], timeout: number): Promise<string | null> => {
-    try {
-        const proc = Bun.spawn(cmd, {
-            stdout: "ignore",
-            stderr: "pipe",
-            timeout,
-        })
-        const [code, err] = await Promise.all([
-            proc.exited,
-            new Response(proc.stderr).text(),
-        ])
-        if (code === 0) return null
-        return `${cmd[0]} saiu com código ${code}${err.trim() ? `: ${err.trim().slice(0, 200)}` : ""}`
-    } catch (error) {
-        return `${cmd[0]} não executou: ${error instanceof Error ? error.message : String(error)}`
-    }
-}
+type Options = { timeoutMs?: number; pollMs?: number }
 
-// Uma execução por vez: dois comandos juntos não escrevem o mesmo arquivo ao mesmo tempo.
-// As funções do Magnus já recarregam o Asterisk sozinhas (generateSipPeers: sip e voicemail; writeDidContext: dialplan).
-export const createAsteriskApplier = (script: string): AsteriskApplier => {
-    let queue: Promise<unknown> = Promise.resolve()
-    const apply = async (parts: ApplyPart[]): Promise<ApplyResult> => {
+export const createAsteriskApplier = (
+    dir: string,
+    { timeoutMs = 90_000, pollMs = 250 }: Options = {},
+): AsteriskApplier => {
+    const reasonOf = (error: unknown) =>
+        error instanceof Error ? error.message : String(error)
+
+    return async (parts) => {
+        const requests = [...new Set(parts)].map((part) => ({
+            part,
+            name: `${randomBytes(8).toString("hex")}.${part}`,
+        }))
+        try {
+            for (const { name } of requests) {
+                await writeFile(`${dir}/requests/${name}`, "", { flag: "wx" })
+            }
+        } catch (error) {
+            return {
+                ok: false,
+                reason: `não consegui criar o pedido: ${reasonOf(error)}`,
+            }
+        }
+
+        const deadline = Date.now() + timeoutMs
         const failures: string[] = []
-        for (const part of new Set(parts)) {
-            const failed = await exec([script, part], 60_000)
-            if (failed) failures.push(failed)
+        for (const { part, name } of requests) {
+            let answer: string | null = null
+            while (answer === null && Date.now() < deadline) {
+                answer = await readFile(`${dir}/results/${name}`, "utf8")
+                    .then((text) => text.split("\n")[0]?.trim() ?? "")
+                    .catch(() => null)
+                if (answer === null) await Bun.sleep(pollMs)
+            }
+            if (answer === null) {
+                failures.push(`${part}: sem resposta do magnus-apply`)
+            } else if (answer !== "ok") {
+                failures.push(
+                    `${part}: ${answer.slice(0, 200) || "resposta vazia"}`,
+                )
+            }
         }
         return failures.length
             ? { ok: false, reason: failures.join("; ") }
             : { ok: true }
-    }
-    return (parts) => {
-        const next = queue.then(
-            () => apply(parts),
-            () => apply(parts),
-        )
-        queue = next
-        return next
     }
 }

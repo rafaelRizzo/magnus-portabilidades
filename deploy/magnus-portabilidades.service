@@ -22,6 +22,8 @@ AmbientCapabilities=CAP_NET_RAW CAP_NET_ADMIN
 CapabilityBoundingSet=CAP_NET_RAW CAP_NET_ADMIN
 NoNewPrivileges=yes
 ProtectSystem=strict
+# Só a pasta de pedidos para a unit magnus-apply (root). O "-" ignora o caminho se ainda não existir.
+ReadWritePaths=-/var/lib/magnus-apply/requests
 ProtectHome=yes
 PrivateTmp=yes
 PrivateDevices=yes

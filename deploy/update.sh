@@ -39,6 +39,28 @@ if ! cmp -s deploy/$SVC.service "$UNIT"; then
     systemctl daemon-reload
 fi
 
+# Regeneração do Asterisk a pedido do bot (root, fora do serviço sem privilégio). Veja deploy/apply-requests.sh.
+# O script roda como root: precisa ser do root e não aceitar escrita de grupo/outros (o próprio script recusa se não for).
+APPLY_FILES="magnus-apply.path magnus-apply.service"
+apply_changed=0
+for f in $APPLY_FILES; do
+    if ! cmp -s "deploy/$f" "/etc/systemd/system/$f"; then
+        install -m644 "deploy/$f" "/etc/systemd/system/$f"
+        apply_changed=1
+    fi
+done
+if ! cmp -s deploy/magnus-apply.tmpfiles.conf /etc/tmpfiles.d/magnus-apply.conf; then
+    install -m644 deploy/magnus-apply.tmpfiles.conf /etc/tmpfiles.d/magnus-apply.conf
+    apply_changed=1
+fi
+if [ "$apply_changed" -eq 1 ]; then
+    echo "Units do magnus-apply mudaram: atualizando."
+    systemd-tmpfiles --create /etc/tmpfiles.d/magnus-apply.conf
+    systemctl daemon-reload
+    systemctl enable --now magnus-apply.path
+fi
+chmod 755 deploy/apply-requests.sh deploy/regenerate-asterisk.sh
+
 systemctl restart "$SVC"
 sleep 3
 
