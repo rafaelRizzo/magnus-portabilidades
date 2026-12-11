@@ -8,6 +8,7 @@ import {
     parseDidInput,
     type Query,
     sipMatchesDid,
+    sipNamesInContext,
     type Target,
 } from "../inactivate"
 
@@ -284,6 +285,7 @@ describe("run", () => {
             target({ sips: [{ id: 5, name: "551100000001" }] }),
             "ator (1)",
             "teste",
+            true,
         )
 
         expect(done.deletedSips).toEqual(["551100000001"])
@@ -297,7 +299,8 @@ describe("run", () => {
         const del = calls.find((c) => c.sql.startsWith("DELETE FROM pkg_sip"))
         expect(del?.sql).toContain("id_user = ?")
         expect(del?.sql).toContain("NOT EXISTS")
-        expect(del?.values).toEqual([5, 42, 5])
+        // Também confere que nenhum outro Contexto cita a conta
+        expect(del?.values).toEqual([5, 42, 5, "%SIP/551100000001/%"])
     })
 
     test("conta SIP ainda usada por outro destino não é apagada", async () => {
@@ -564,5 +567,18 @@ describe("activate", () => {
         expect(history?.sql).toMatch(/^INSERT INTO pkg_did_history/)
         expect(history?.values[0]).toBeNull()
         expect(update?.sql).toMatch(/^UPDATE pkg_did SET activated = 1/)
+    })
+})
+
+describe("sipNamesInContext", () => {
+    test("extrai a conta de Dial(SIP/conta/...) e ignora o resto", () => {
+        expect(
+            sipNamesInContext("exten => _X.,1,Dial(SIP/551100000020/${EXTEN})"),
+        ).toEqual(["551100000020"])
+        expect(
+            sipNamesInContext("exten => _X.,1,Dial(SIP/a1&SIP/b2,30)"),
+        ).toEqual(["a1", "b2"])
+        expect(sipNamesInContext("exten => _X.,1,Playback(x)")).toEqual([])
+        expect(sipNamesInContext(null)).toEqual([])
     })
 })

@@ -3,7 +3,12 @@ import { randomBytes } from "node:crypto"
 import { isIPv4 } from "node:net"
 import { SQL } from "bun"
 
-export type Company = { id: number; username: string; name: string | null }
+export type Company = {
+    id: number
+    username: string
+    name: string | null
+    dist: string | null
+}
 
 export type Companies = {
     // Até MAX_CHOICES empresas que casam com o texto
@@ -84,6 +89,7 @@ type UserRow = {
     firstname: string | null
     lastname: string | null
     company_name: string | null
+    dist: string | null
 }
 
 const toCompany = (r: UserRow): Company => ({
@@ -95,6 +101,7 @@ const toCompany = (r: UserRow): Company => ({
             .join(" ")
             .trim() ||
         null,
+    dist: r.dist?.trim() || null,
 })
 
 export const createCompanies = (url: string): Companies => {
@@ -104,7 +111,7 @@ export const createCompanies = (url: string): Companies => {
         search: async (text) => {
             const like = `%${escapeLike(text.trim())}%`
             const rows: UserRow[] = await sql`
-                SELECT id, username, firstname, lastname, company_name
+                SELECT id, username, firstname, lastname, company_name, dist
                 FROM pkg_user
                 WHERE active = 1 AND (username LIKE ${like} OR company_name LIKE ${like} OR firstname LIKE ${like} OR lastname LIKE ${like})
                 ORDER BY company_name, username
@@ -121,7 +128,7 @@ export const createCompanies = (url: string): Companies => {
         },
         byId: async (id) => {
             const rows: UserRow[] = await sql`
-                SELECT id, username, firstname, lastname, company_name
+                SELECT id, username, firstname, lastname, company_name, dist
                 FROM pkg_user
                 WHERE id = ${id} AND active = 1
                 LIMIT 1`

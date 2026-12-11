@@ -130,6 +130,23 @@ export const buildProvisioner = (db: Db) => {
             }
         },
 
+        // Dados da conta SIP da empresa para o botão de copiar (conta nova ou já existente)
+        async sipLogin(
+            name: string,
+            companyId: number,
+        ): Promise<{ name: string; username: string; secret: string } | null> {
+            const [row] = await db`
+                SELECT name, defaultuser, secret FROM pkg_sip
+                WHERE name = ${name} AND id_user = ${companyId} LIMIT 1`
+            return row
+                ? {
+                      name: String(row.name),
+                      username: String(row.defaultuser || row.name),
+                      secret: String(row.secret ?? ""),
+                  }
+                : null
+        },
+
         // DIDs livres (sem dono e não reservados) no formato aceito pelo /configurar (DID_PATTERN), para o autocomplete
         async freeDids(text: string, limit: number): Promise<string[]> {
             const digits = text.replace(/\D/g, "")

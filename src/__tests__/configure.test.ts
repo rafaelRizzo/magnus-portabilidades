@@ -7,6 +7,7 @@ import {
     parseDestination,
     sipContext,
 } from "../configure"
+import { describeConfigured, describeConfigurePreview } from "../format"
 
 describe("parseConfigureDid", () => {
     test.each(["551133334444", "5511933334444", "558004741717"])(
@@ -87,5 +88,41 @@ describe("sipContext", () => {
         expect(sipContext("551120501120")).toBe(
             "exten => _X.,1,Dial(SIP/551120501120/${EXTEN})",
         )
+    })
+})
+
+describe("cards do /configurar", () => {
+    const plan = {
+        did: "551133334444",
+        company: "10001 ACME",
+        destination: "IP 192.0.2.10",
+        activate: true,
+        newDid: false,
+    }
+    test("confirmação mostra a empresa e o dist quando existe", () => {
+        const withDist = describeConfigurePreview({
+            ...plan,
+            dist: "DIST-EXEMPLO",
+        })
+        expect(withDist).toContain("10001 ACME")
+        expect(withDist).toContain("DIST-EXEMPLO")
+        expect(describeConfigurePreview({ ...plan, dist: null })).not.toContain(
+            "Dist",
+        )
+    })
+    test("resultado mostra empresa com nome e o dist", () => {
+        const done = {
+            did: plan.did,
+            didCreated: false,
+            company: plan.company,
+            dist: "DIST-EXEMPLO",
+            destination: { kind: "ip", ip: "192.0.2.10" } as const,
+        }
+        const card = describeConfigured(done, "123", 0)
+        expect(card).toContain("10001 ACME")
+        expect(card).toContain("DIST-EXEMPLO")
+        expect(
+            describeConfigured({ ...done, dist: null }, "123", 0),
+        ).not.toContain("Dist")
     })
 })
