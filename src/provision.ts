@@ -2,6 +2,7 @@
 // Upsert do DID: se o número não existe, cria (nasce livre e ativo); se existe e está livre, usa. Nunca cria empresa.
 // Tudo numa transação, por id, com o DID e a empresa travados (FOR UPDATE).
 import { SQL } from "bun"
+import { createTtlCache } from "./cache"
 import {
     type Destination,
     DID_PATTERN,
@@ -75,7 +76,14 @@ type Tx = Db & {
 
 const toId = (value: unknown) => (value == null ? null : Number(value))
 
-export const buildProvisioner = (db: Db) => {
+// 30 s: um DID configurado ou inativado some ou aparece na lista logo, e a gravação sempre confere o DID de novo sob FOR UPDATE
+const FREE_DIDS_CACHE_MS = 30_000
+
+export const buildProvisioner = (
+    db: Db,
+    { didCacheMs = FREE_DIDS_CACHE_MS }: { didCacheMs?: number } = {},
+) => {
+    const freeCache = createTtlCache<string[]>(didCacheMs)
     return {
         // Exige exatamente 1 DID casando e ele livre (sem dono e não reservado)
         async preview(digits: string): Promise<ProvisionPreview> {
@@ -148,15 +156,17 @@ export const buildProvisioner = (db: Db) => {
         },
 
         // DIDs livres (sem dono e não reservados) no formato aceito pelo /configurar (DID_PATTERN), para o autocomplete
-        async freeDids(text: string, limit: number): Promise<string[]> {
+        freeDids(text: string, limit: number): Promise<string[]> {
             const digits = text.replace(/\D/g, "")
-            const rows = await db`
-                SELECT did FROM pkg_did
-                WHERE id_user IS NULL AND COALESCE(reserved, 0) = 0
-                AND did REGEXP ${DID_PATTERN} AND did LIKE ${`%${digits}%`}
-                ORDER BY did
-                LIMIT ${limit}`
-            return rows.map((r) => String(r.did).trim())
+            return freeCache.get(`${digits}|${limit}`, async () => {
+                const rows = await db`
+                    SELECT did FROM pkg_did
+                    WHERE id_user IS NULL AND COALESCE(reserved, 0) = 0
+                    AND did REGEXP ${DID_PATTERN} AND did LIKE ${`%${digits}%`}
+                    ORDER BY did
+                    LIMIT ${limit}`
+                return rows.map((r) => String(r.did).trim())
+            })
         },
 
         // Cria a conta SIP (se for o destino e não existir), liga o DID à empresa, abre o uso e grava o destino
@@ -172,7 +182,7 @@ export const buildProvisioner = (db: Db) => {
             ) {
                 throw new ProvisionError("DID inválido.")
             }
-            return db.begin(async (tx) => {
+            const done = await db.begin(async (tx) => {
                 let didId = target.id
                 // DID novo: confere de novo que ninguém o criou desde a confirmação e cria livre e ativo
                 if (didId === null) {
@@ -306,6 +316,9 @@ export const buildProvisioner = (db: Db) => {
                     ...(sip ? { sip } : {}),
                 }
             })
+            // O DID deixou de estar livre: a lista do autocomplete não deve mais oferecê-lo
+            freeCache.clear()
+            return done
         },
     }
 }
@@ -313,5 +326,11 @@ export const buildProvisioner = (db: Db) => {
 export type Provisioner = ReturnType<typeof buildProvisioner>
 
 // foundRows: sem isso o MySQL conta só linhas que mudaram, e o UPDATE reportaria 0 e desfaria tudo
-export const createProvisioner = (url: string) =>
-    buildProvisioner(new SQL(url, { foundRows: true }) as unknown as Db)
+export const createProvisioner = (
+    url: string,
+    options?: { didCacheMs?: number },
+) =>
+    buildProvisioner(
+        new SQL(url, { foundRows: true }) as unknown as Db,
+        options,
+    )
