@@ -101,7 +101,8 @@ Numa única transação (qualquer erro desfaz tudo), o bot:
 
 1. grava em `pkg_did_history` quem inativou, o motivo e o dono anterior, e fecha o uso aberto em `pkg_did_use`, como a tela *Liberar DID* do Magnus;
 2. apaga os destinos do DID (`pkg_did_destination`);
-3. deixa o DID sem dono, **não reservado** e **inativo**.
+3. deixa o DID sem dono, **não reservado** e **inativo**;
+4. se o DID tem uma conta SIP vinculada ao número (destino Conta SIP ou Contexto com `Dial(SIP/conta/...)`, da empresa dona, com o nome igual ao número), a confirmação traz **dois botões**: *Inativar e apagar conta SIP* ou *Inativar e manter conta SIP*. A conta só é apagada na primeira opção, e nunca se outro destino ainda a usa. Apagar não tem volta: a senha se perde.
 
 Travas:
 
@@ -239,7 +240,7 @@ Para configurar um DID (o bot cria o DID se o número ainda não existir, mas nu
 - **destino**: a primeira opção é *Conta SIP 55DDDnúmero* (usa se existir e for da mesma empresa, senão cria com senha aleatória). Depois vêm as contas SIP já existentes da empresa escolhida (digite para filtrar). Para IP, digite um IPv4 (ex: `192.0.2.10`) e escolha a opção `IP ...`; vira o tipo *Multiplos IPs*.
 - Depois do botão de confirmação, liga o DID à empresa, reserva e ativa, abre o uso e grava o destino, tudo numa transação. DID que já tem dono ou está reservado é recusado: use o `/inativar` antes.
 - O destino de conta SIP é gravado como o Magnus faz: tipo **Contexto** com `exten => _X.,1,Dial(SIP/55DDDnúmero/${EXTEN})`.
-- A senha da conta nova não aparece no canal nem no log: chega numa mensagem efêmera, só para quem configurou.
+- O card do resultado mostra empresa (usuário e nome) e o **dist**, e tem o botão **Copiar dados** para a conta SIP, seja ela nova ou já existente. A senha não aparece no canal nem no log: sai só na resposta efêmera de quem clicou, lida do Magnus na hora do clique (o grant de `SELECT` em `pkg_sip` já cobre).
 
 Também há uma API local, só em `127.0.0.1`:
 

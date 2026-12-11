@@ -40,6 +40,7 @@ import {
 } from "./format"
 import {
     cleanReason,
+    erasableSips,
     InactivationError,
     type Inactivator,
     parseDidInput,
@@ -55,6 +56,8 @@ const CONFIRM_MS = 60_000
 const COMMAND_NAMES = new Set(["numero", "inativar", "ativar", "configurar"])
 // Aceita também os ids antigos (user, pass) de mensagens já postadas: todos devolvem os dados juntos
 const LOGIN_ID = /^login:(?:user|pass|data):(\d+):(\d+)$/
+// Botão do /configurar: empresa e nome da conta SIP (o segredo nunca viaja no custom_id)
+const SIP_LOGIN_ID = /^login:sip:(\d+):([\w.@-]{1,70})$/
 
 // Toda edição da resposta é Components V2: a flag não sai depois de posta
 const text = (content: string) => new TextDisplayBuilder().setContent(content)
@@ -65,6 +68,13 @@ const status = (content: string) => ({
 const copyButton = (key: string, index: number) =>
     new ButtonBuilder()
         .setCustomId(`login:data:${key}:${index}`)
+        .setLabel("Copiar dados")
+        .setEmoji("📋")
+        .setStyle(ButtonStyle.Secondary)
+
+const sipCopyButton = (companyId: number, account: string) =>
+    new ButtonBuilder()
+        .setCustomId(`login:sip:${companyId}:${account}`)
         .setLabel("Copiar dados")
         .setEmoji("📋")
         .setStyle(ButtonStyle.Secondary)
@@ -375,6 +385,8 @@ export const startBot = async (config: BotConfig, buffer: InviteBuffer) => {
             body: string
             action: string
             style: ButtonStyle
+            // Segunda ação de confirmar (ex: variante que mantém algo): `click.customId` vira "confirm:alt"
+            alt?: { label: string; style: ButtonStyle }
         },
     ) => {
         const message = await interaction.editReply({
@@ -390,6 +402,14 @@ export const startBot = async (config: BotConfig, buffer: InviteBuffer) => {
                                 .setCustomId("confirm:ok")
                                 .setLabel(view.action)
                                 .setStyle(view.style),
+                            ...(view.alt
+                                ? [
+                                      new ButtonBuilder()
+                                          .setCustomId("confirm:alt")
+                                          .setLabel(view.alt.label)
+                                          .setStyle(view.alt.style),
+                                  ]
+                                : []),
                             new ButtonBuilder()
                                 .setCustomId("confirm:no")
                                 .setLabel("Cancelar")
@@ -412,7 +432,10 @@ export const startBot = async (config: BotConfig, buffer: InviteBuffer) => {
             )
             return null
         }
-        if (click.customId !== "confirm:ok") {
+        if (
+            click.customId !== "confirm:ok" &&
+            !(view.alt && click.customId === "confirm:alt")
+        ) {
             await click.update(status("Cancelado. Nada foi alterado."))
             return null
         }
@@ -460,18 +483,27 @@ export const startBot = async (config: BotConfig, buffer: InviteBuffer) => {
             return
         }
 
+        // Com conta SIP vinculada ao número, quem pediu escolhe: inativar e apagar, ou inativar e manter
+        const hasSip = erasableSips(target).length > 0
         const click = await confirm(interaction, {
             title: `Inativar DID ${target.did}?`,
             body: describeInactivationPreview(target, reason),
-            action: "Inativar",
+            action: hasSip ? "Inativar e apagar conta SIP" : "Inativar",
             style: ButtonStyle.Danger,
+            ...(hasSip && {
+                alt: {
+                    label: "Inativar e manter conta SIP",
+                    style: ButtonStyle.Primary,
+                },
+            }),
         })
         if (!click) return
+        const deleteSips = hasSip && click.customId === "confirm:ok"
 
         const actor = `${interaction.user.username} (${interaction.user.id})`
         // Só o run() entra no catch: depois do COMMIT uma falha do Discord não pode virar "erro ao inativar"
         const done = await config.inactivator
-            .run(target, actor, reason)
+            .run(target, actor, reason, deleteSips)
             .catch(async (error: unknown) => {
                 if (!(error instanceof InactivationError)) {
                     console.error("Falha ao inativar:", error)
@@ -689,16 +721,11 @@ export const startBot = async (config: BotConfig, buffer: InviteBuffer) => {
                 value: "sip",
             },
         ]
-        // IP: com um IPv4 completo vira a opção; senão uma dica de como usar (o Discord não aceita campo livre sem opção)
+        // IP: só vira opção com um IPv4 completo digitado (o aviso de como usar fica na descrição do campo)
         const ip = parseDestination(typed)
-        choices.push(
-            ip?.kind === "ip"
-                ? { name: `IP ${ip.ip}`, value: `ip:${ip.ip}` }
-                : {
-                      name: "🌐 IP: digite o endereço, ex: 192.0.2.10",
-                      value: "hint:ip",
-                  },
-        )
+        if (ip?.kind === "ip") {
+            choices.push({ name: `IP ${ip.ip}`, value: `ip:${ip.ip}` })
+        }
         // Contas SIP da empresa já escolhida
         const company = parseCompany(
             interaction.options.getString("empresa") ?? "",
@@ -742,12 +769,6 @@ export const startBot = async (config: BotConfig, buffer: InviteBuffer) => {
             return
         }
         const rawDestination = interaction.options.getString("destino", true)
-        if (rawDestination.startsWith("hint:")) {
-            await fail(
-                "Essa opção é só um aviso. Para IP, digite o endereço, ex: 192.0.2.10.",
-            )
-            return
-        }
         const destination = parseDestination(rawDestination)
         if (!destination) {
             await fail(
@@ -833,6 +854,7 @@ export const startBot = async (config: BotConfig, buffer: InviteBuffer) => {
             body: describeConfigurePreview({
                 did: state.target.did,
                 company,
+                dist: match.dist,
                 destination:
                     destination.kind === "ip"
                         ? `IP ${destination.ip}`
@@ -885,8 +907,25 @@ export const startBot = async (config: BotConfig, buffer: InviteBuffer) => {
             .addTextDisplayComponents(text(`## DID ${done.did} configurado`))
             .addSeparatorComponents(new SeparatorBuilder())
             .addTextDisplayComponents(
-                text(describeConfigured(done, interaction.user.id, Date.now())),
+                text(
+                    describeConfigured(
+                        { ...done, company, dist: match.dist },
+                        interaction.user.id,
+                        Date.now(),
+                    ),
+                ),
             )
+        // Conta SIP (nova ou já existente): a senha sai pelo botão, em resposta efêmera
+        if (
+            done.sip &&
+            SIP_LOGIN_ID.test(`login:sip:${match.id}:${done.sip.name}`)
+        ) {
+            container.addActionRowComponents(
+                new ActionRowBuilder<ButtonBuilder>().addComponents(
+                    sipCopyButton(match.id, done.sip.name),
+                ),
+            )
+        }
         await click
             .editReply({
                 components: [container],
@@ -898,25 +937,26 @@ export const startBot = async (config: BotConfig, buffer: InviteBuffer) => {
                     error,
                 ),
             )
-        // Conta nova: a senha só existe agora, então vai numa mensagem efêmera, só para quem configurou
-        if (done.sip?.secret) {
-            await click
-                .followUp({
-                    content: `\`\`\`\n${describeNewLogin(done.did, done.sip.name, done.sip.secret, config.sipHost)}\n\`\`\`\n-# Só aparece agora. Se perder, veja a senha na tela do Magnus.`,
-                    flags: MessageFlags.Ephemeral,
-                })
-                .catch((error) =>
-                    console.error(
-                        "Falha ao enviar a senha da conta SIP:",
-                        error,
-                    ),
-                )
-        }
     }
 
     // O segredo não viaja no custom_id (visível ao cliente): relê do Magnus e responde só a quem clicou
     const handleLogin = async (interaction: ButtonInteraction) => {
         const denied = refusal(interaction)
+        const sipMatch = SIP_LOGIN_ID.exec(interaction.customId)
+        if (!denied && sipMatch) {
+            const [, companyId, name] = sipMatch
+            const login = await config.provisioner?.sipLogin(
+                name as string,
+                Number(companyId),
+            )
+            await interaction.reply({
+                content: login
+                    ? `\`\`\`\n${describeNewLogin(login.name, login.username, login.secret, config.sipHost)}\n\`\`\``
+                    : "Conta SIP não encontrada, confira no Magnus.",
+                flags: MessageFlags.Ephemeral,
+            })
+            return
+        }
         const match = LOGIN_ID.exec(interaction.customId)
         if (denied || !match) {
             await interaction.reply({

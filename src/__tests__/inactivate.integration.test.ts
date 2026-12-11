@@ -13,7 +13,7 @@ const url = process.env.MAGNUS_TEST_DB_URL
 const SCHEMA = [
     "DROP TABLE IF EXISTS pkg_did_history, pkg_did_use, pkg_did_destination, pkg_did, pkg_sip, pkg_user",
     `CREATE TABLE pkg_user (id INT PRIMARY KEY AUTO_INCREMENT, username VARCHAR(50), firstname VARCHAR(50), lastname VARCHAR(50), company_name VARCHAR(50), credit DECIMAL(15,5) NOT NULL DEFAULT 0) ENGINE=InnoDB`,
-    `CREATE TABLE pkg_sip (id INT PRIMARY KEY AUTO_INCREMENT, name VARCHAR(50)) ENGINE=InnoDB`,
+    `CREATE TABLE pkg_sip (id INT PRIMARY KEY AUTO_INCREMENT, id_user INT NULL, name VARCHAR(50)) ENGINE=InnoDB`,
     `CREATE TABLE pkg_did (id INT PRIMARY KEY AUTO_INCREMENT, id_user INT NULL, activated INT NOT NULL DEFAULT 1, reserved TINYINT NULL DEFAULT 0, did CHAR(50) NOT NULL UNIQUE, description MEDIUMTEXT NULL, fixrate FLOAT NOT NULL DEFAULT 0, calllimit INT NOT NULL DEFAULT -1) ENGINE=InnoDB`,
     `CREATE TABLE pkg_did_destination (id INT PRIMARY KEY AUTO_INCREMENT, id_user INT NOT NULL, id_ivr INT NULL, id_sip INT NULL, id_queue INT NULL, id_did INT NOT NULL, destination VARCHAR(120) NOT NULL, context TEXT NULL, priority INT NOT NULL DEFAULT 0, activated INT NOT NULL DEFAULT 1, voip_call INT NULL DEFAULT 0) ENGINE=InnoDB`,
     `CREATE TABLE pkg_did_use (id INT PRIMARY KEY AUTO_INCREMENT, id_user INT NULL, id_did INT NULL, reservationdate TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP, releasedate TIMESTAMP NOT NULL DEFAULT '0000-00-00 00:00:00', status INT NULL DEFAULT 0, month_payed INT NULL DEFAULT 0) ENGINE=InnoDB`,
@@ -23,6 +23,10 @@ const SCHEMA = [
     "INSERT INTO pkg_user (id, username, firstname, lastname, credit) VALUES (1, 'demo', 'Demo', 'Teste', 12.50000), (2, 'outro', 'Outro', 'Teste', 3.00000)",
     "INSERT INTO pkg_did (id, id_user, activated, reserved, did, description, fixrate) VALUES (1, 1, 1, 1, '551100000001', 'nota A', 9.5), (2, 1, 1, 1, '551100000002', 'nota B', 7.5), (3, NULL, 1, 0, '551100000003', 'livre', 0), (4, NULL, 0, 0, '551100000004', 'inativo', 0), (5, 2, 1, 1, '5511900000005', NULL, 0), (6, 2, 1, 1, '551100000005', NULL, 0), (9, 1, 1, 1, '551100000009', NULL, 0)",
     "INSERT INTO pkg_did_destination (id_user, id_did, destination, voip_call, priority) VALUES (1, 1, '1100000101', 0, 0), (1, 1, '1100000102', 0, 1), (1, 2, '1100000103', 0, 0), (1, 9, '1100000109', 0, 0)",
+    // Destino Contexto (como o /configurar grava): DID 20 usa a conta própria, DID 21 e 22 dividem uma, DID 23 aponta para conta de outro dono
+    "INSERT INTO pkg_sip (id, id_user, name) VALUES (1, 1, '551100000020'), (2, 1, '551100000021'), (3, 2, '551100000023')",
+    "INSERT INTO pkg_did (id, id_user, activated, reserved, did) VALUES (20, 1, 1, 1, '551100000020'), (21, 1, 1, 1, '551100000021'), (22, 1, 1, 1, '551100000022'), (23, 1, 1, 1, '551100000023')",
+    "INSERT INTO pkg_did_destination (id_user, id_did, destination, voip_call, context, priority) VALUES (1, 20, '', 10, 'exten => _X.,1,Dial(SIP/551100000020/${EXTEN})', 0), (1, 21, '', 10, 'exten => _X.,1,Dial(SIP/551100000021/${EXTEN})', 0), (1, 22, '', 10, 'exten => _X.,1,Dial(SIP/551100000021/${EXTEN})', 0), (1, 23, '', 10, 'exten => _X.,1,Dial(SIP/551100000023/${EXTEN})', 0)",
     "INSERT INTO pkg_did_use (id_user, id_did, reservationdate, status, month_payed) VALUES (1, 1, '2026-01-10 08:00:00', 1, 1), (1, 2, '2026-02-10 08:00:00', 1, 1), (1, 9, '2026-03-10 08:00:00', 1, 1)",
 ]
 
@@ -89,7 +93,7 @@ describe.skipIf(!url)("inativação no MySQL real", () => {
             (after.pkg_did_destination as Record<string, unknown>[]).map(
                 (r) => r.id_did,
             ),
-        ).toEqual([2, 9])
+        ).toEqual([2, 9, 20, 21, 22, 23])
         // Uso fechado e histórico gravado com quem executou
         expect(did(after.pkg_did_use as unknown[], 1)).toMatchObject({
             status: 0,
@@ -117,6 +121,87 @@ describe.skipIf(!url)("inativação no MySQL real", () => {
         expect(did(after.pkg_did_use as unknown[], 2)).toEqual(
             did(before.pkg_did_use as unknown[], 2) as Record<string, unknown>,
         )
+    })
+
+    test("destino Contexto com Dial(SIP/conta): apaga a conta do DID que ninguém mais usa", async () => {
+        const preview = await inactivator.preview(
+            "551100000020",
+            "551100000020",
+        )
+        if (preview.kind !== "ready") throw new Error(preview.kind)
+        expect(preview.target.sips).toEqual([{ id: 1, name: "551100000020" }])
+        const done = await inactivator.run(
+            preview.target,
+            "tester",
+            "teste contexto",
+            true,
+        )
+        expect(done.deletedSips).toEqual(["551100000020"])
+        expect(
+            (await admin`SELECT id FROM pkg_sip WHERE name = '551100000020'`)
+                .length,
+        ).toBe(0)
+    })
+
+    test("sem escolher apagar, a conta SIP é mantida mesmo sem outro uso", async () => {
+        await admin`INSERT INTO pkg_sip (id, id_user, name) VALUES (4, 1, '551100000024')`
+        await admin`INSERT INTO pkg_did (id, id_user, activated, reserved, did) VALUES (24, 1, 1, 1, '551100000024')`
+        await admin`INSERT INTO pkg_did_destination (id_user, id_did, destination, voip_call, context) VALUES (1, 24, '', 10, 'exten => _X.,1,Dial(SIP/551100000024/\${EXTEN})')`
+        const preview = await inactivator.preview(
+            "551100000024",
+            "551100000024",
+        )
+        if (preview.kind !== "ready") throw new Error(preview.kind)
+        const done = await inactivator.run(
+            preview.target,
+            "tester",
+            "teste manter",
+        )
+        expect(done.deletedSips).toEqual([])
+        expect(done.keptSips).toEqual(["551100000024"])
+        expect(
+            (await admin`SELECT id FROM pkg_sip WHERE name = '551100000024'`)
+                .length,
+        ).toBe(1)
+    })
+
+    test("conta dividida com outro destino Contexto é mantida", async () => {
+        const preview = await inactivator.preview(
+            "551100000021",
+            "551100000021",
+        )
+        if (preview.kind !== "ready") throw new Error(preview.kind)
+        const done = await inactivator.run(
+            preview.target,
+            "tester",
+            "teste dividida",
+            true,
+        )
+        expect(done.deletedSips).toEqual([])
+        expect(done.keptSips).toEqual(["551100000021"])
+        expect(
+            (await admin`SELECT id FROM pkg_sip WHERE name = '551100000021'`)
+                .length,
+        ).toBe(1)
+    })
+
+    test("conta SIP de outro dono citada no Contexto nunca é apagada", async () => {
+        const preview = await inactivator.preview(
+            "551100000023",
+            "551100000023",
+        )
+        if (preview.kind !== "ready") throw new Error(preview.kind)
+        expect(preview.target.sips).toEqual([])
+        await inactivator.run(
+            preview.target,
+            "tester",
+            "teste outro dono",
+            true,
+        )
+        expect(
+            (await admin`SELECT id FROM pkg_sip WHERE name = '551100000023'`)
+                .length,
+        ).toBe(1)
     })
 
     test("repetir no mesmo DID vira 'já inativo' e não escreve nada", async () => {

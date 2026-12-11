@@ -40,6 +40,12 @@ export type Inactivated = Target & {
 export const sipMatchesDid = (didNumber: string, sipName: string) =>
     numberKey(sipName) !== null && numberKey(sipName) === numberKey(didNumber)
 
+// Contas SIP que o /inativar pode apagar (se quem pediu escolher): do dono, com o nome do número do DID
+export const erasableSips = (target: Target) =>
+    target.userId === null
+        ? []
+        : target.sips.filter((s) => sipMatchesDid(target.did, s.name))
+
 export type Preview =
     | { kind: "none" }
     | { kind: "many"; dids: string[] }
@@ -67,6 +73,19 @@ export const cleanReason = (raw: string) => {
     return reason.length >= 3 && reason.length <= 200 ? reason : null
 }
 
+// Contas SIP citadas no dialplan do destino Contexto: Dial(SIP/<conta>/...). É como o /configurar grava o destino de conta SIP.
+const DIAL_ARGS = /Dial\(([^)]*)\)/gi
+const SIP_PEER = /SIP\/([^/&,)\s]+)/gi
+export const sipNamesInContext = (context: string | null | undefined) => [
+    ...new Set(
+        [...(context ?? "").matchAll(DIAL_ARGS)].flatMap((dial) =>
+            [...(dial[1] ?? "").matchAll(SIP_PEER)].map((m) => m[1] as string),
+        ),
+    ),
+]
+
+const escapeLike = (text: string) => text.replace(/[\\%_]/g, "\\$&")
+
 const toId = (value: unknown) => (value == null ? null : Number(value))
 
 const loadTarget = async (q: Query, row: Row): Promise<Target> => {
@@ -86,6 +105,27 @@ const loadTarget = async (q: Query, row: Row): Promise<Target> => {
         LEFT JOIN pkg_sip s ON s.id = dd.id_sip
         WHERE dd.id_did = ${id}
         ORDER BY dd.priority`
+    // Conta SIP por destino Conta SIP (id_sip) ou por Contexto com Dial(SIP/conta/...), sempre só do dono do DID
+    const sips = new Map<number, { id: number; name: string }>()
+    for (const d of destinations) {
+        if (Number(d.voip_call) === 1 && d.id_sip != null) {
+            sips.set(Number(d.id_sip), {
+                id: Number(d.id_sip),
+                name: String(d.sip_name ?? `#${d.id_sip}`),
+            })
+        } else if (Number(d.voip_call) === 10 && userId !== null) {
+            for (const name of sipNamesInContext(d.context as string | null)) {
+                const [sip] = await q`
+                    SELECT id, name FROM pkg_sip WHERE name = ${name} AND id_user = ${userId} LIMIT 1`
+                if (sip) {
+                    sips.set(Number(sip.id), {
+                        id: Number(sip.id),
+                        name: String(sip.name),
+                    })
+                }
+            }
+        }
+    }
     return {
         id,
         did: String(row.did).trim(),
@@ -99,12 +139,7 @@ const loadTarget = async (q: Query, row: Row): Promise<Target> => {
         destinations: destinations.map((d) =>
             describeDestination(d as DestinationRow),
         ),
-        sips: destinations
-            .filter((d) => Number(d.voip_call) === 1 && d.id_sip != null)
-            .map((d) => ({
-                id: Number(d.id_sip),
-                name: String(d.sip_name ?? `#${d.id_sip}`),
-            })),
+        sips: [...sips.values()],
     }
 }
 
@@ -167,6 +202,8 @@ export const buildInactivator = (db: Db) => ({
         expected: Target,
         actor: string,
         reason: string,
+        // Apagar a conta SIP é irreversível: só com a escolha explícita de quem pediu
+        deleteSips = false,
     ): Promise<Inactivated> {
         const { id } = expected
         assertId(id)
@@ -203,6 +240,7 @@ export const buildInactivator = (db: Db) => ({
             const keptSips: string[] = []
             for (const sip of current.sips) {
                 if (
+                    !deleteSips ||
                     current.userId === null ||
                     !sipMatchesDid(current.did, sip.name)
                 ) {
@@ -213,6 +251,7 @@ export const buildInactivator = (db: Db) => ({
                     DELETE FROM pkg_sip
                     WHERE id = ${sip.id} AND id_user = ${current.userId}
                     AND NOT EXISTS (SELECT 1 FROM pkg_did_destination WHERE id_sip = ${sip.id})
+                    AND NOT EXISTS (SELECT 1 FROM pkg_did_destination WHERE voip_call = 10 AND context LIKE ${`%SIP/${escapeLike(sip.name)}/%`})
                     LIMIT 1`
                 if (gone.affectedRows === 1) deletedSips.push(sip.name)
                 else keptSips.push(sip.name)

@@ -212,7 +212,7 @@ describe("inativação", () => {
         const text = describeInactivationPreview(target, "linha cancelada")
         expect(text).toContain("**Cliente:** demo \\(Demo \\*Teste\\*\\)")
         expect(text).toContain("**Estado:** Ativo, reservado")
-        expect(text).toContain("**Conta SIP a apagar:** 551100000001")
+        expect(text).toContain("**Conta SIP vinculada:** 551100000001")
         expect(text).toContain(
             "**Conta SIP mantida:** ramal1 (nome diferente do número)",
         )

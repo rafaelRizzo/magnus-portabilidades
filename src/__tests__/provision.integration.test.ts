@@ -12,7 +12,7 @@ const url = process.env.MAGNUS_TEST_DB_URL
 // Subconjunto das colunas reais do Magnus, todas InnoDB. Dados fictícios.
 const SCHEMA = [
     "DROP TABLE IF EXISTS pkg_did_use, pkg_did_destination, pkg_did, pkg_sip, pkg_trunk_group, pkg_user",
-    `CREATE TABLE pkg_user (id INT PRIMARY KEY AUTO_INCREMENT, username VARCHAR(50), firstname VARCHAR(50) NULL, lastname VARCHAR(50) NULL, company_name VARCHAR(50) NULL, active INT NOT NULL DEFAULT 1, credit DECIMAL(15,5) NOT NULL DEFAULT 0) ENGINE=InnoDB`,
+    `CREATE TABLE pkg_user (id INT PRIMARY KEY AUTO_INCREMENT, username VARCHAR(50), firstname VARCHAR(50) NULL, lastname VARCHAR(50) NULL, company_name VARCHAR(50) NULL, dist VARCHAR(100) NULL, active INT NOT NULL DEFAULT 1, credit DECIMAL(15,5) NOT NULL DEFAULT 0) ENGINE=InnoDB`,
     "CREATE TABLE pkg_trunk_group (id INT PRIMARY KEY AUTO_INCREMENT, name VARCHAR(50) NOT NULL) ENGINE=InnoDB",
     `CREATE TABLE pkg_sip (id INT PRIMARY KEY AUTO_INCREMENT, id_user INT NOT NULL, name VARCHAR(80) NOT NULL UNIQUE, accountcode VARCHAR(30) NOT NULL, defaultuser VARCHAR(80) NOT NULL, secret VARCHAR(80) NOT NULL, callerid VARCHAR(80) NULL, id_trunk_group INT NULL, disallow VARCHAR(100) NULL, allow VARCHAR(100) NULL, host VARCHAR(31) NOT NULL DEFAULT 'dynamic', videosupport VARCHAR(5) NULL, nat VARCHAR(50) NULL, directmedia VARCHAR(10) NULL, qualify VARCHAR(5) NULL, context VARCHAR(80) NOT NULL DEFAULT 'billing', dtmfmode VARCHAR(20) NULL, insecure VARCHAR(20) NULL, type VARCHAR(10) NULL, allowtransfer VARCHAR(5) NULL, ringfalse INT NULL, calllimit INT NULL, record_call INT NULL, techprefix INT NULL) ENGINE=InnoDB`,
     `CREATE TABLE pkg_did (id INT PRIMARY KEY AUTO_INCREMENT, id_user INT NULL, activated INT NOT NULL DEFAULT 1, reserved TINYINT NULL DEFAULT 0, did CHAR(50) NOT NULL UNIQUE) ENGINE=InnoDB`,
@@ -135,6 +135,15 @@ describe.skipIf(!url)("configurar no MySQL real", () => {
         expect(await companies.search("outro")).toEqual([])
         expect(await companies.byId(2)).toBeNull()
         expect((await companies.byId(1))?.username).toBe("demo")
+        // Contrato interno: nome e dist vêm junto, dist vazio vira null
+        await admin`UPDATE pkg_user SET company_name = 'ACME', dist = ' DIST-EXEMPLO ' WHERE id = 1`
+        expect(await companies.byId(1)).toMatchObject({
+            username: "demo",
+            name: "ACME",
+            dist: "DIST-EXEMPLO",
+        })
+        await admin`UPDATE pkg_user SET dist = '  ' WHERE id = 1`
+        expect((await companies.byId(1))?.dist).toBeNull()
     })
 
     test("lista as contas SIP da empresa, com a exata primeiro", async () => {
@@ -262,6 +271,26 @@ describe.skipIf(!url)("configurar no MySQL real", () => {
             kind: "ready",
             target: { did: "5508007311900" },
         })
+    })
+
+    test("sipLogin devolve os dados da conta, nova ou já existente, só da própria empresa", async () => {
+        const novo = await provisioner.preview("558004741717")
+        if (novo.kind !== "new") throw new Error(novo.kind)
+        const done = await provisioner.run(
+            novo.target,
+            1,
+            { kind: "sip" },
+            "558004741717",
+        )
+        const login = await provisioner.sipLogin("558004741717", 1)
+        expect(login).toMatchObject({
+            name: "558004741717",
+            username: "558004741717",
+            secret: done.sip?.secret,
+        })
+        // Conta de outra empresa ou inexistente: nada é devolvido
+        expect(await provisioner.sipLogin("558004741717", 2)).toBeNull()
+        expect(await provisioner.sipLogin("nao-existe", 1)).toBeNull()
     })
 
     test("DID que já existe livre é reaproveitado, sem criar outro", async () => {

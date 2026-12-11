@@ -1,7 +1,7 @@
 // Monta o texto da resposta do bot: ligação, tronco, cliente e destino no Magnus.
 import type { InviteEvent } from "./buffer"
 import type { Destination } from "./configure"
-import { sipMatchesDid, type Target } from "./inactivate"
+import { erasableSips, type Target } from "./inactivate"
 import type { DidInfo, SipAccount } from "./magnus"
 
 // Cores do embed em RGB (o Discord não aceita oklch): oklch(63.7% 0.237 25.331), (70.5% 0.213 47.604), (69.6% 0.17 162.48)
@@ -143,15 +143,16 @@ const describeTarget = (target: Target, suffix = "") => [
 const names = (list: string[]) =>
     list.map((n) => escapeMarkdown(n, 64)).join(", ")
 
-// Conta SIP com nome igual ao número é apagada; as outras ficam e a confirmação avisa
+// Conta SIP com nome igual ao número só é apagada se quem pediu escolher; as outras sempre ficam
 const describeSipPlan = (target: Target) => {
-    const erase = target.sips.filter(
-        (s) => target.userId !== null && sipMatchesDid(target.did, s.name),
-    )
+    const erase = erasableSips(target)
     const keep = target.sips.filter((s) => !erase.includes(s))
     return [
         ...(erase.length
-            ? [row("Conta SIP a apagar", names(erase.map((s) => s.name)))]
+            ? [
+                  row("Conta SIP vinculada", names(erase.map((s) => s.name))),
+                  "-# Escolha abaixo se a conta SIP também será apagada. Apagar não tem volta: a senha se perde.",
+              ]
             : []),
         ...(keep.length
             ? [
@@ -217,6 +218,7 @@ export const describeActivated = describeInactivated
 export const describeConfigurePreview = (plan: {
     did: string
     company: string
+    dist?: string | null
     destination: string
     activate: boolean
     newDid: boolean
@@ -227,6 +229,7 @@ export const describeConfigurePreview = (plan: {
             `${escapeMarkdown(plan.did)}${plan.newDid ? " (não existe no Magnus, será criado livre e ativo)" : ""}`,
         ),
         row("Empresa", escapeMarkdown(plan.company, 128)),
+        ...(plan.dist ? [row("Dist", escapeMarkdown(plan.dist, 100))] : []),
         row("Destino", escapeMarkdown(plan.destination, 128)),
         `-# Vai ligar o DID à empresa, reservar${plan.activate ? ", ativar" : ""} e criar o destino. O bot não desfaz: para desfazer, use o /inativar.`,
     ].join("\n")
@@ -237,6 +240,7 @@ export const describeConfigured = (
         did: string
         didCreated: boolean
         company: string
+        dist?: string | null
         destination: Destination
         sip?: { name: string; created: boolean } | undefined
     },
@@ -251,6 +255,7 @@ export const describeConfigured = (
             `${escapeMarkdown(done.did)}${done.didCreated ? " (criado agora)" : ""}`,
         ),
         row("Empresa", escapeMarkdown(done.company, 128)),
+        ...(done.dist ? [row("Dist", escapeMarkdown(done.dist, 100))] : []),
         row(
             "Destino",
             done.destination.kind === "ip"
