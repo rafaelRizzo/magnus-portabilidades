@@ -1,0 +1,19 @@
+# Roda como root, só quando o bot pede (veja magnus-apply.path). Regenera os .conf do Asterisk com as funções do Magnus.
+# O bot (usuário portab) não escreve em /etc/asterisk: ele só deixa pedidos em /var/lib/magnus-apply/requests.
+[Unit]
+Description=Regenera os .conf do Asterisk a pedido do bot
+# Várias ações seguidas no Discord não podem estourar o limite de partidas do systemd
+StartLimitIntervalSec=0
+
+[Service]
+Type=oneshot
+ExecStart=/opt/magnus-portabilidades/deploy/apply-requests.sh
+TimeoutStartSec=120
+PrivateTmp=yes
+NoNewPrivileges=yes
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes

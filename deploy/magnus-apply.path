@@ -1,0 +1,10 @@
+# Acorda a magnus-apply.service quando o bot deixa um pedido em requests/
+[Unit]
+Description=Pedidos de regeneração do Asterisk vindos do bot
+
+[Path]
+DirectoryNotEmpty=/var/lib/magnus-apply/requests
+Unit=magnus-apply.service
+
+[Install]
+WantedBy=multi-user.target

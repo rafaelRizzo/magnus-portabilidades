@@ -17,7 +17,7 @@ export const env = z
         ALLOWED_ROLE_ID: z.preprocess(empty, z.string().optional()),
         ALLOWED_CHANNEL_ID: z.preprocess(empty, z.string().optional()),
         MAGNUS_DB_URL: z.preprocess(empty, z.url().optional()),
-        // Script que regenera os .conf do Asterisk como o Magnus faz (deploy/regenerate-asterisk.sh). Sem ele, conta SIP e destino gravados pelo bot só valem depois de salvar algo pela tela do Magnus
-        MAGNUS_APPLY_SCRIPT: z.preprocess(empty, z.string().optional()),
+        // Pasta de pedidos da unit magnus-apply (deploy/apply-requests.sh), que regenera os .conf do Asterisk como o Magnus faz. Sem ela, conta SIP e destino gravados pelo bot só valem depois de salvar algo pela tela do Magnus
+        MAGNUS_APPLY_DIR: z.preprocess(empty, z.string().optional()),
     })
     .parse(process.env)

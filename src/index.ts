@@ -72,8 +72,8 @@ await startBot(
         provisioner: env.MAGNUS_DB_URL
             ? createProvisioner(env.MAGNUS_DB_URL)
             : undefined,
-        applyAsterisk: env.MAGNUS_APPLY_SCRIPT
-            ? createAsteriskApplier(env.MAGNUS_APPLY_SCRIPT)
+        applyAsterisk: env.MAGNUS_APPLY_DIR
+            ? createAsteriskApplier(env.MAGNUS_APPLY_DIR)
             : undefined,
         inactivator: env.MAGNUS_DB_URL
             ? createInactivator(env.MAGNUS_DB_URL)

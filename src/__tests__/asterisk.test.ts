@@ -1,81 +1,77 @@
 import { afterAll, describe, expect, test } from "bun:test"
-import { chmod, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
+import { mkdir, mkdtemp, readdir, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { createAsteriskApplier } from "../asterisk"
 
-const dir = await mkdtemp(join(tmpdir(), "sipapply-"))
-afterAll(() => rm(dir, { recursive: true, force: true }))
+const base = await mkdtemp(join(tmpdir(), "asterisk-"))
+afterAll(() => rm(base, { recursive: true, force: true }))
 
-const script = async (name: string, body: string) => {
-    const path = join(dir, name)
-    await writeFile(path, `#!/bin/sh\n${body}\n`)
-    await chmod(path, 0o755)
-    return path
+const fresh = async (name: string) => {
+    const dir = join(base, name)
+    await mkdir(join(dir, "requests"), { recursive: true })
+    await mkdir(join(dir, "results"), { recursive: true })
+    return dir
+}
+
+// Faz o papel da unit root: responde a cada pedido que aparece em requests/
+const answer = (dir: string, text: string) => {
+    const timer = setInterval(async () => {
+        for (const name of await readdir(join(dir, "requests"))) {
+            await writeFile(join(dir, "results", name), `${text}\n`)
+        }
+    }, 20)
+    return () => clearInterval(timer)
 }
 
 describe("createAsteriskApplier", () => {
-    test("script com sucesso", async () => {
-        const apply = createAsteriskApplier(await script("ok.sh", "exit 0"))
-        expect(await apply(["sip", "did"])).toEqual({ ok: true })
-    })
-    test("falha do script informa o código e o erro", async () => {
-        const apply = createAsteriskApplier(
-            await script("fail.sh", "echo quebrou >&2; exit 3"),
-        )
-        const result = await apply(["sip"])
-        expect(result.ok).toBe(false)
-        if (!result.ok) {
-            expect(result.reason).toContain("código 3")
-            expect(result.reason).toContain("quebrou")
-        }
-    })
-    test("script inexistente não derruba o bot", async () => {
-        const result = await createAsteriskApplier(join(dir, "nao-existe.sh"))([
+    test("pedido atendido com ok", async () => {
+        const dir = await fresh("ok")
+        const stop = answer(dir, "ok")
+        const result = await createAsteriskApplier(dir, { pollMs: 10 })([
             "sip",
+            "did",
         ])
-        expect(result.ok).toBe(false)
+        stop()
+        expect(result).toEqual({ ok: true })
     })
-    test("duas chamadas juntas rodam uma por vez", async () => {
-        const log = join(dir, "order.log")
-        const apply = createAsteriskApplier(
-            await script(
-                "slow.sh",
-                `echo start >> ${log}; sleep 0.2; echo end >> ${log}`,
-            ),
-        )
-        await Promise.all([apply(["did"]), apply(["did"])])
-        expect((await readFile(log, "utf8")).trim().split("\n")).toEqual([
-            "start",
-            "end",
-            "start",
-            "end",
-        ])
-    })
-    test("cada parte chama o script com o seu nome, sem repetir", async () => {
-        const calls = join(dir, "calls.log")
-        const apply = createAsteriskApplier(
-            await script("record.sh", `echo "$1" >> ${calls}`),
-        )
+
+    test("cria um arquivo vazio por parte, com nome <16 hex>.<parte>, sem repetir", async () => {
+        const dir = await fresh("names")
+        const apply = createAsteriskApplier(dir, { timeoutMs: 80, pollMs: 10 })
         await apply(["sip", "did", "sip"])
-        expect((await readFile(calls, "utf8")).trim().split("\n")).toEqual([
-            "sip",
-            "did",
-        ])
-    })
-    test("uma parte falha e a outra ainda roda", async () => {
-        const calls = join(dir, "calls2.log")
-        const apply = createAsteriskApplier(
-            await script(
-                "half.sh",
-                `echo "$1" >> ${calls}; [ "$1" = sip ] && exit 5; exit 0`,
-            ),
+        const names = (await readdir(join(dir, "requests"))).sort()
+        expect(names).toHaveLength(2)
+        expect(names.every((n) => /^[0-9a-f]{16}\.(sip|did)$/.test(n))).toBe(
+            true,
         )
-        const result = await apply(["sip", "did"])
+        expect(names.map((n) => n.split(".")[1]).sort()).toEqual(["did", "sip"])
+    })
+
+    test("falha informada pelo root volta como motivo", async () => {
+        const dir = await fresh("fail")
+        const stop = answer(dir, "erro 255: PHP Fatal error")
+        const result = await createAsteriskApplier(dir, { pollMs: 10 })(["sip"])
+        stop()
         expect(result.ok).toBe(false)
-        expect((await readFile(calls, "utf8")).trim().split("\n")).toEqual([
+        if (!result.ok) expect(result.reason).toContain("PHP Fatal error")
+    })
+
+    test("sem resposta no prazo vira falha, sem travar o bot", async () => {
+        const dir = await fresh("timeout")
+        const result = await createAsteriskApplier(dir, {
+            timeoutMs: 60,
+            pollMs: 10,
+        })(["did"])
+        expect(result.ok).toBe(false)
+        if (!result.ok) expect(result.reason).toContain("sem resposta")
+    })
+
+    test("pasta de pedidos inexistente vira falha", async () => {
+        const result = await createAsteriskApplier(join(base, "nao-existe"))([
             "sip",
-            "did",
         ])
+        expect(result.ok).toBe(false)
+        if (!result.ok) expect(result.reason).toContain("não consegui criar")
     })
 })

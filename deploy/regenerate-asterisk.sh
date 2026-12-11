@@ -2,7 +2,7 @@
 # Regenera arquivos do Asterisk com as mesmas funções que o Magnus chama ao salvar pela tela.
 # Uso: regenerate-asterisk.sh sip   -> sip_magnus_user.conf e pjsip_magnus_user.conf (AsteriskAccess::generateSipPeers)
 #      regenerate-asterisk.sh did   -> extensions_magnus_did.conf e recarrega o dialplan (AsteriskAccess::writeDidContext)
-# O bot chama este script depois de gravar no banco. Precisa rodar com quem escreve em /etc/asterisk (root ou asterisk).
+# Quem chama é deploy/apply-requests.sh, como root, a pedido do bot (que não tem privilégio). À mão: rode como root.
 case "$1" in
     sip) fn=generateSipPeers ;;
     did) fn=writeDidContext ;;
