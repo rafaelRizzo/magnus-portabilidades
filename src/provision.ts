@@ -37,6 +37,7 @@ export type Provisioned = {
 }
 
 // Padrão da conta SIP criada pelo bot, igual ao da tela do Magnus (abas Geral, NAT e Adicional). Os nomes são as colunas de pkg_sip.
+// techprefix fica de fora de propósito: o Magnus usa strlen(techprefix) para decidir se compara o host em vez do nome, então gravar 0 ("0") deixa a conta sempre "unregistered" no grid.
 // shortcut: nomes de coluna conferidos pelo bot no banco antes de gravar (veja missingColumns), mas não verificados contra o Magnus real.
 export const SIP_TRUNK_GROUP = "SAIDA-PADRAO"
 export const SIP_DEFAULTS = {
@@ -55,7 +56,6 @@ export const SIP_DEFAULTS = {
     ringfalse: 0,
     calllimit: 0,
     record_call: 0,
-    techprefix: 0,
 } as const
 
 // Colunas que o bot grava em pkg_sip, na ordem do INSERT (e do GRANT no README)

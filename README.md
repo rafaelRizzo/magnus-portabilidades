@@ -182,7 +182,7 @@ GRANT SELECT, UPDATE (status, releasedate) ON mbilling.pkg_did_use TO 'portab'@'
 GRANT INSERT ON mbilling.pkg_did_history TO 'portab'@'localhost';
 
 -- /configurar
-GRANT INSERT (id_user, name, accountcode, defaultuser, secret, callerid, id_trunk_group, disallow, allow, host, videosupport, nat, directmedia, qualify, context, dtmfmode, insecure, type, allowtransfer, ringfalse, calllimit, record_call, techprefix) ON mbilling.pkg_sip TO 'portab'@'localhost';
+GRANT INSERT (id_user, name, accountcode, defaultuser, secret, callerid, id_trunk_group, disallow, allow, host, videosupport, nat, directmedia, qualify, context, dtmfmode, insecure, type, allowtransfer, ringfalse, calllimit, record_call) ON mbilling.pkg_sip TO 'portab'@'localhost';
 GRANT INSERT (id_user, id_did, voip_call, destination, context, priority, activated) ON mbilling.pkg_did_destination TO 'portab'@'localhost';
 GRANT INSERT (id_user, id_did, reservationdate, status, month_payed) ON mbilling.pkg_did_use TO 'portab'@'localhost';
 GRANT INSERT (did, activated, reserved) ON mbilling.pkg_did TO 'portab'@'localhost';"
@@ -194,7 +194,7 @@ Para conferir, `SHOW GRANTS FOR 'portab'@'localhost';` deve listar (a ordem e a 
 GRANT SELECT, INSERT (did, activated, reserved), UPDATE (id_user, reserved, activated) ON `mbilling`.`pkg_did`
 GRANT SELECT, INSERT (id_user, id_did, voip_call, destination, context, priority, activated), DELETE ON `mbilling`.`pkg_did_destination`
 GRANT SELECT, INSERT (id_user, id_did, reservationdate, status, month_payed), UPDATE (status, releasedate) ON `mbilling`.`pkg_did_use`
-GRANT SELECT, INSERT (id_user, name, ... techprefix), DELETE ON `mbilling`.`pkg_sip`
+GRANT SELECT, INSERT (id_user, name, ... record_call), DELETE ON `mbilling`.`pkg_sip`
 GRANT SELECT (id, name) ON `mbilling`.`pkg_trunk_group`
 GRANT SELECT (host, status) ON `mbilling`.`pkg_trunk`
 GRANT SELECT ON `mbilling`.`pkg_user`
