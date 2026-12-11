@@ -80,7 +80,7 @@ describe.skipIf(!url)("configurar no MySQL real", () => {
             ringfalse: 0,
             calllimit: 0,
             record_call: 0,
-            techprefix: 0,
+            techprefix: null,
         })
         const [did] = await admin`SELECT * FROM pkg_did WHERE id = 1`
         expect(did).toMatchObject({ id_user: 1, reserved: 1, activated: 1 })
@@ -360,10 +360,10 @@ describe.skipIf(!url)("configurar no MySQL real", () => {
 
     test("coluna ausente em pkg_sip recusa sem gravar nada", async () => {
         const { target } = await ready("551100000001")
-        await admin.unsafe("ALTER TABLE pkg_sip DROP COLUMN techprefix")
+        await admin.unsafe("ALTER TABLE pkg_sip DROP COLUMN record_call")
         await expect(
             provisioner.run(target, 1, { kind: "sip" }, "551100000001"),
-        ).rejects.toThrow("techprefix")
+        ).rejects.toThrow("record_call")
         expect(await admin`SELECT id_user FROM pkg_did WHERE id = 1`).toEqual([
             { id_user: null },
         ])
