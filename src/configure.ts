@@ -2,6 +2,7 @@
 import { randomBytes } from "node:crypto"
 import { isIPv4 } from "node:net"
 import { SQL } from "bun"
+import { createTtlCache } from "./cache"
 
 export type Company = {
     id: number
@@ -11,8 +12,10 @@ export type Company = {
 }
 
 export type Companies = {
-    // Até MAX_CHOICES empresas que casam com o texto
+    // Até MAX_CHOICES empresas que casam com o texto, sempre direto do banco (usada para validar o que foi escolhido)
     search: (text: string) => Promise<Company[]>
+    // Mesma busca com cache de alguns minutos, só para a lista do autocomplete
+    suggest: (text: string) => Promise<Company[]>
     byId: (id: number) => Promise<Company | null>
     // Contas SIP da empresa cujo nome contém o texto (até MAX_SIP_CHOICES)
     sipAccounts: (companyId: number, text: string) => Promise<string[]>
@@ -104,9 +107,16 @@ const toCompany = (r: UserRow): Company => ({
     dist: r.dist?.trim() || null,
 })
 
-export const createCompanies = (url: string): Companies => {
+// 5 min: empresa ativa muda pouco, e a escolha é conferida de novo no banco (byId) antes de gravar
+const SUGGEST_CACHE_MS = 5 * 60_000
+
+export const createCompanies = (
+    url: string,
+    { cacheMs = SUGGEST_CACHE_MS }: { cacheMs?: number } = {},
+): Companies => {
     const sql = new SQL(url)
-    return {
+    const cache = createTtlCache<Company[]>(cacheMs)
+    const companies: Companies = {
         // Só empresas ativas (pkg_user.active = 1). Sem texto, as primeiras em ordem alfabética.
         search: async (text) => {
             const like = `%${escapeLike(text.trim())}%`
@@ -118,6 +128,8 @@ export const createCompanies = (url: string): Companies => {
                 LIMIT ${MAX_CHOICES}`
             return rows.map(toCompany)
         },
+        suggest: (text) =>
+            cache.get(text.trim().toLowerCase(), () => companies.search(text)),
         sipAccounts: async (companyId, text) => {
             const rows: { name: string }[] = await sql`
                 SELECT name FROM pkg_sip
@@ -135,4 +147,5 @@ export const createCompanies = (url: string): Companies => {
             return rows[0] ? toCompany(rows[0]) : null
         },
     }
+    return companies
 }

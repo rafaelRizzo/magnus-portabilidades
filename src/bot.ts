@@ -398,12 +398,21 @@ export const startBot = async (config: BotConfig, buffer: InviteBuffer) => {
             body: string
             action: string
             style: ButtonStyle
+            // Texto do botão clicado enquanto grava (ex: "Configurando..."), com todos os botões desabilitados
+            busy: string
             // Segunda ação de confirmar (ex: variante que mantém algo): `click.customId` vira "confirm:alt"
             alt?: { label: string; style: ButtonStyle }
         },
     ) => {
-        const message = await interaction.editReply({
-            components: [
+        // Com `clicked`, o card volta igual mas com todos os botões desabilitados e o clicado mostrando o andamento
+        const card = (clicked?: string) => {
+            const button = (id: string, label: string, style: ButtonStyle) =>
+                new ButtonBuilder()
+                    .setCustomId(id)
+                    .setLabel(clicked === id ? view.busy : label)
+                    .setStyle(style)
+                    .setDisabled(clicked !== undefined)
+            return [
                 new ContainerBuilder()
                     .setAccentColor(0xff6900)
                     .addTextDisplayComponents(text(`## ${view.title}`))
@@ -411,25 +420,27 @@ export const startBot = async (config: BotConfig, buffer: InviteBuffer) => {
                     .addTextDisplayComponents(text(view.body))
                     .addActionRowComponents(
                         new ActionRowBuilder<ButtonBuilder>().addComponents(
-                            new ButtonBuilder()
-                                .setCustomId("confirm:ok")
-                                .setLabel(view.action)
-                                .setStyle(view.style),
+                            button("confirm:ok", view.action, view.style),
                             ...(view.alt
                                 ? [
-                                      new ButtonBuilder()
-                                          .setCustomId("confirm:alt")
-                                          .setLabel(view.alt.label)
-                                          .setStyle(view.alt.style),
+                                      button(
+                                          "confirm:alt",
+                                          view.alt.label,
+                                          view.alt.style,
+                                      ),
                                   ]
                                 : []),
-                            new ButtonBuilder()
-                                .setCustomId("confirm:no")
-                                .setLabel("Cancelar")
-                                .setStyle(ButtonStyle.Secondary),
+                            button(
+                                "confirm:no",
+                                "Cancelar",
+                                ButtonStyle.Secondary,
+                            ),
                         ),
                     ),
-            ],
+            ]
+        }
+        const message = await interaction.editReply({
+            components: card(),
             flags: MessageFlags.IsComponentsV2,
         })
         const click = await message
@@ -452,7 +463,11 @@ export const startBot = async (config: BotConfig, buffer: InviteBuffer) => {
             await click.update(status("Cancelado. Nada foi alterado."))
             return null
         }
-        await click.deferUpdate()
+        // Desabilita os botões na hora: a gravação e a regeneração do Asterisk levam alguns segundos
+        await click.update({
+            components: card(click.customId),
+            flags: MessageFlags.IsComponentsV2,
+        })
         return click
     }
 
@@ -502,6 +517,7 @@ export const startBot = async (config: BotConfig, buffer: InviteBuffer) => {
             title: `Inativar DID ${target.did}?`,
             body: describeInactivationPreview(target, reason),
             action: hasSip ? "Inativar e apagar conta SIP" : "Inativar",
+            busy: "Inativando...",
             style: ButtonStyle.Danger,
             ...(hasSip && {
                 alt: {
@@ -630,6 +646,7 @@ export const startBot = async (config: BotConfig, buffer: InviteBuffer) => {
             title: `Ativar DID ${target.did}?`,
             body: describeActivationPreview(target, reason),
             action: "Ativar",
+            busy: "Ativando...",
             style: ButtonStyle.Success,
         })
         if (!click) return
@@ -720,7 +737,7 @@ export const startBot = async (config: BotConfig, buffer: InviteBuffer) => {
             return
         }
         if (focused.name === "empresa") {
-            const found = await config.companies.search(typed)
+            const found = await config.companies.suggest(typed)
             const choices = found.map((c) => ({
                 name: `${c.username}${c.name ? ` - ${c.name}` : ""}`.slice(
                     0,
@@ -886,6 +903,7 @@ export const startBot = async (config: BotConfig, buffer: InviteBuffer) => {
                 newDid: state.kind === "new",
             }),
             action: "Configurar",
+            busy: "Configurando...",
             style: ButtonStyle.Success,
         })
         if (!click) return

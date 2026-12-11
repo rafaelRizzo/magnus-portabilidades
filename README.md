@@ -102,7 +102,7 @@ Numa única transação (qualquer erro desfaz tudo), o bot:
 1. grava em `pkg_did_history` quem inativou, o motivo e o dono anterior, e fecha o uso aberto em `pkg_did_use`, como a tela *Liberar DID* do Magnus;
 2. apaga os destinos do DID (`pkg_did_destination`);
 3. deixa o DID sem dono, **não reservado** e **inativo**;
-4. se o DID tem uma conta SIP vinculada ao número (destino Conta SIP ou Contexto com `Dial(SIP/conta/...)`, da empresa dona, com o nome igual ao número), a confirmação traz **dois botões**: *Inativar e apagar conta SIP* ou *Inativar e manter conta SIP*. A conta só é apagada na primeira opção, e nunca se outro destino ainda a usa. Apagar não tem volta: a senha se perde.
+4. se o DID tem uma conta SIP vinculada ao número (destino Conta SIP ou Contexto com `Dial(SIP/conta/...)`, da empresa dona, com o nome igual ao número), a confirmação traz **dois botões**: *Inativar e apagar conta SIP* ou *Inativar e manter conta SIP*. A conta só é apagada na primeira opção, e nunca se outro destino ainda a usa. Apagar não tem volta: a senha se perde. Ao apagar uma conta, o bot pede a regeneração do `sip_magnus_user.conf` (veja *Regeneração do Asterisk*), senão ela continuaria registrando até alguém salvar algo pela tela do Magnus.
 
 Travas:
 
@@ -127,7 +127,8 @@ Auditoria: uma linha no `pkg_did_history` com "Inativado via Discord por <usuár
 
 ## Requisitos
 
-- Servidor com **MagnusBilling** e **Asterisk 13 com `chan_sip`** (testado), acesso root.
+- Servidor com **MagnusBilling** e **Asterisk 13 com `chan_sip`** (testado), acesso root, `systemd` e `git`.
+- `php` na linha de comando e o Magnus em `/var/www/html/mbilling` (a regeneração do Asterisk usa o código do próprio Magnus; outro caminho vai em `MBILLING_DIR`).
 - [Bun](https://bun.sh) instalado em `/usr/local/bin/bun`.
 - `tcpdump` instalado.
 - Um bot no [Discord Developer Portal](https://discord.com/developers/applications).
@@ -147,7 +148,9 @@ Copie `.env.example` para `.env` e preencha:
 | `DISCORD_GUILD_ID` | sim | ID do servidor do Discord onde o comando é registrado |
 | `ALLOWED_ROLE_ID` | não | Se preenchido, só esse cargo usa o comando |
 | `ALLOWED_CHANNEL_ID` | não | Se preenchido, o comando só funciona nesse canal |
-| `MAGNUS_DB_URL` | não | `mysql://usuario:senha@127.0.0.1:3306/mbilling`, ativa cliente e destino |
+| `MAGNUS_DB_URL` | não | `mysql://usuario:senha@127.0.0.1:3306/mbilling`, ativa cliente e destino e os comandos `/configurar`, `/inativar` e `/ativar` |
+| `MAGNUS_APPLY_DIR` | não | `/var/lib/magnus-apply`: pasta de pedidos da unit que regenera os `.conf` do Asterisk (veja *Regeneração do Asterisk*). Sem ela, o `/configurar` e o `/inativar` gravam no banco mas o Asterisk só enxerga depois que alguém salva algo pela tela do Magnus |
+| `DISABLE_CAPTURE` | não | `1` desliga `asterisk` e `tcpdump`. Só para testar o bot na máquina local (o `/numero` não vê INVITEs) |
 
 ### Discord
 
@@ -155,64 +158,67 @@ Copie `.env.example` para `.env` e preencha:
 2. Convide o bot com os escopos `bot` e `applications.commands`, senão o `/numero` não aparece.
 3. Preencha `DISCORD_GUILD_ID`. O bot só atende nesse servidor: em qualquer outro responde "não autorizado", e na subida ele apaga o `/numero` antigo dos outros servidores e do escopo global. Para tirar o bot de vez de um servidor, expulse-o de lá. Para impedir convites novos, desmarque **Public Bot** no Developer Portal.
 
-### Usuário do Magnus (leitura)
+### Usuário do Magnus (um só, com todos os grants)
+
+O bot usa **um** usuário MySQL, `portab`. A escrita é **por coluna**, então mesmo com um bug ele não altera tarifa, saldo, descrição nem apaga um DID. Rode como root do MySQL, uma vez (se o usuário já existe, pule o `CREATE USER` e rode só os `GRANT`):
 
 ```bash
-SENHA=$(openssl rand -hex 16); echo "$SENHA"
+SENHA=$(openssl rand -hex 16); echo "$SENHA"   # guarde para o MAGNUS_DB_URL
 mysql -uroot -p -e "CREATE USER 'portab'@'localhost' IDENTIFIED BY '$SENHA';
+
+-- leitura (/numero, /inativar, /ativar, /configurar)
 GRANT SELECT ON mbilling.pkg_did TO 'portab'@'localhost';
 GRANT SELECT ON mbilling.pkg_did_destination TO 'portab'@'localhost';
 GRANT SELECT ON mbilling.pkg_user TO 'portab'@'localhost';
 GRANT SELECT ON mbilling.pkg_sip TO 'portab'@'localhost';
-GRANT SELECT (host, status) ON mbilling.pkg_trunk TO 'portab'@'localhost';"
-```
+GRANT SELECT (host, status) ON mbilling.pkg_trunk TO 'portab'@'localhost';
+GRANT SELECT (id, name) ON mbilling.pkg_trunk_group TO 'portab'@'localhost';
 
-O grant em `pkg_trunk` é o que permite ler o domínio dos trunks (veja *Trunk por domínio* nas limitações). Sem ele o serviço loga `Falha ao ler hosts dos trunks` e usa só o `sip show peers`.
-
-### Grants extras para o /inativar e o /ativar
-
-O `/inativar` e o `/ativar` usam o mesmo usuário `portab` da consulta e precisa **dos dois blocos**: os `SELECT` de leitura acima (ele lê `pkg_did`, `pkg_did_destination` e `pkg_user` antes de escrever) mais estes extras. A escrita é **por coluna**, então mesmo com um bug o usuário não consegue alterar tarifa, descrição, saldo nem apagar um DID.
-
-```bash
-mysql -uroot -p -e "GRANT UPDATE (id_user, reserved, activated) ON mbilling.pkg_did TO 'portab'@'localhost';
+-- /inativar e /ativar
+GRANT UPDATE (id_user, reserved, activated) ON mbilling.pkg_did TO 'portab'@'localhost';
 GRANT DELETE ON mbilling.pkg_did_destination TO 'portab'@'localhost';
 GRANT DELETE ON mbilling.pkg_sip TO 'portab'@'localhost';
 GRANT SELECT, UPDATE (status, releasedate) ON mbilling.pkg_did_use TO 'portab'@'localhost';
-GRANT INSERT ON mbilling.pkg_did_history TO 'portab'@'localhost';"
-```
+GRANT INSERT ON mbilling.pkg_did_history TO 'portab'@'localhost';
 
-Para conferir, `SHOW GRANTS FOR 'portab'@'localhost';` deve listar (a ordem pode variar):
-
-```
-GRANT SELECT, UPDATE (reserved, activated, id_user) ON `mbilling`.`pkg_did`
-GRANT SELECT, DELETE ON `mbilling`.`pkg_did_destination`
-GRANT SELECT, UPDATE (status, releasedate) ON `mbilling`.`pkg_did_use`
-GRANT INSERT ON `mbilling`.`pkg_did_history`
-GRANT SELECT ON `mbilling`.`pkg_user`
-GRANT SELECT, DELETE ON `mbilling`.`pkg_sip`
-```
-
-O `/configurar` precisa de quatro `INSERT` e de um `SELECT` (o `UPDATE (id_user, reserved, activated)` em `pkg_did` e os `SELECT` já existem acima):
-
-```bash
-mysql -uroot -p -e "GRANT INSERT (id_user, name, accountcode, defaultuser, secret, callerid, id_trunk_group, disallow, allow, host, videosupport, nat, directmedia, qualify, context, dtmfmode, insecure, type, allowtransfer, ringfalse, calllimit, record_call, techprefix) ON mbilling.pkg_sip TO 'portab'@'localhost';
-GRANT SELECT (id, name) ON mbilling.pkg_trunk_group TO 'portab'@'localhost';
+-- /configurar
+GRANT INSERT (id_user, name, accountcode, defaultuser, secret, callerid, id_trunk_group, disallow, allow, host, videosupport, nat, directmedia, qualify, context, dtmfmode, insecure, type, allowtransfer, ringfalse, calllimit, record_call, techprefix) ON mbilling.pkg_sip TO 'portab'@'localhost';
 GRANT INSERT (id_user, id_did, voip_call, destination, context, priority, activated) ON mbilling.pkg_did_destination TO 'portab'@'localhost';
 GRANT INSERT (id_user, id_did, reservationdate, status, month_payed) ON mbilling.pkg_did_use TO 'portab'@'localhost';
 GRANT INSERT (did, activated, reserved) ON mbilling.pkg_did TO 'portab'@'localhost';"
 ```
 
-Antes de usar em produção, crie uma conta SIP pela tela do Magnus e compare com a que o bot cria (`SELECT * FROM pkg_sip WHERE name = '...'`): o bot grava o padrão fixo (codecs `g729,gsm,opus,alaw,ulaw`, NAT `force_rport,comedia`, qualify, grupo de tronco `SAIDA-PADRAO`, contexto `billing`, DTMF `RFC2833`, tipo `friend`, entre outros, definidos em `SIP_DEFAULTS` no `src/provision.ts`) e o resto vem do default da tabela. Se alguma dessas colunas não existir em `pkg_sip`, o bot recusa e informa quais faltam, sem gravar nada. Confira também que o Asterisk enxerga a conta nova (`asterisk -rx "sip show peers"`).
+Para conferir, `SHOW GRANTS FOR 'portab'@'localhost';` deve listar (a ordem e a ordem das colunas variam):
 
-Faltando algum `SELECT`, o `/inativar` responde "Erro ao inativar" (e o `/ativar`, "Erro ao ativar") e o log do serviço mostra `SELECT command denied`.
+```
+GRANT SELECT, INSERT (did, activated, reserved), UPDATE (id_user, reserved, activated) ON `mbilling`.`pkg_did`
+GRANT SELECT, INSERT (id_user, id_did, voip_call, destination, context, priority, activated), DELETE ON `mbilling`.`pkg_did_destination`
+GRANT SELECT, INSERT (id_user, id_did, reservationdate, status, month_payed), UPDATE (status, releasedate) ON `mbilling`.`pkg_did_use`
+GRANT SELECT, INSERT (id_user, name, ... techprefix), DELETE ON `mbilling`.`pkg_sip`
+GRANT SELECT (id, name) ON `mbilling`.`pkg_trunk_group`
+GRANT SELECT (host, status) ON `mbilling`.`pkg_trunk`
+GRANT SELECT ON `mbilling`.`pkg_user`
+GRANT INSERT ON `mbilling`.`pkg_did_history`
+```
 
-Não há variável nova: os dois comandos usam o `MAGNUS_DB_URL` e só são registrados quando ele está preenchido. Sem os grants acima, o comando responde com erro e não altera nada.
+O que cada comando exige (sem o grant, ele responde com erro e o log do serviço mostra `command denied`, sem alterar nada):
+
+| Comando | Lê | Escreve |
+|---|---|---|
+| `/numero` | `pkg_did`, `pkg_did_destination`, `pkg_user`, `pkg_sip`, `pkg_trunk` | nada |
+| `/inativar` | as mesmas | `pkg_did` (dono, reserva, ativo), `pkg_did_destination` (apaga), `pkg_did_use`, `pkg_did_history`, `pkg_sip` (apaga a conta, só se você escolher) |
+| `/ativar` | as mesmas | `pkg_did` (ativo), `pkg_did_history` |
+| `/configurar` | as mesmas e `pkg_trunk_group` | `pkg_did` (cria e vincula), `pkg_sip` (cria a conta), `pkg_did_destination`, `pkg_did_use` |
+
+O grant em `pkg_trunk` permite ler o domínio dos trunks (veja *Trunk por domínio* nas limitações). Sem ele o serviço loga `Falha ao ler hosts dos trunks` e usa só o `sip show peers`.
+
+O `/configurar` grava a conta SIP com um padrão fixo (codecs `g729,gsm,opus,alaw,ulaw`, NAT `force_rport,comedia`, qualify, grupo de tronco `SAIDA-PADRAO`, contexto `billing`, DTMF `RFC2833`, tipo `friend`, entre outros, definidos em `SIP_DEFAULTS` no `src/provision.ts`) e o resto vem do default da tabela. Se alguma dessas colunas não existir em `pkg_sip`, ou o grupo `SAIDA-PADRAO` não existir, o bot recusa e informa o que falta, sem gravar nada.
 
 Antes de usar em produção:
 
 1. Confirme que as tabelas são **InnoDB**. Em MyISAM o `FOR UPDATE` e o desfazer da transação não funcionam:
    `SELECT TABLE_NAME, ENGINE FROM information_schema.TABLES WHERE TABLE_SCHEMA='mbilling' AND TABLE_NAME LIKE 'pkg_did%';`
-2. Teste com um DID de teste e confira na tela do Magnus (dono, destinos, histórico) e com uma ligação para o número. O Asterisk não é recarregado pelo bot: se o Magnus recarregar algo ao liberar um DID, isso precisa ser verificado.
+2. Teste com um DID de teste e confira na tela do Magnus (dono, destinos, histórico), no Asterisk (`asterisk -rx "sip show peer <conta>"`) e com uma ligação para o número. O bot não recarrega o Asterisk sozinho: quem faz isso é a unit `magnus-apply` (veja *Regeneração do Asterisk*).
 
 Se a consulta falhar, a resposta mostra `Magnus: consulta falhou` e o erro SQL está no `journalctl`. Tabela nova na consulta exige `GRANT` novo.
 
@@ -241,6 +247,8 @@ Para configurar um DID (o bot cria o DID se o número ainda não existir, mas nu
 - Depois do botão de confirmação, liga o DID à empresa, reserva e ativa, abre o uso e grava o destino, tudo numa transação. DID que já tem dono ou está reservado é recusado: use o `/inativar` antes.
 - O destino de conta SIP é gravado como o Magnus faz: tipo **Contexto** com `exten => _X.,1,Dial(SIP/55DDDnúmero/${EXTEN})`.
 - **Asterisk**: o Magnus gera os `.conf` das contas SIP (`generateSipPeers`, que já recarrega o SIP) e o dialplan dos DIDs tipo Contexto (`writeDidContext`, que já recarrega o dialplan) a partir do banco só quando salva pela tela, e este Asterisk não usa realtime. Sem isso, conta criada pelo bot não registra e o DID segue roteando pelo arquivo antigo. Com `MAGNUS_APPLY_DIR` o bot pede a regeneração depois de gravar (veja "Regeneração do Asterisk" abaixo): `sip` quando o `/configurar` cria conta ou o `/inativar` apaga conta, e `did` quando o `/configurar` grava destino Contexto. O `/ativar` não mexe nesses arquivos, e o `/inativar` não regenera o dialplan (a tela Liberar DID do Magnus também não: sem destino no banco o contexto antigo fica inalcançável). Se falhar, o que foi gravado fica e o card avisa.
+- **Cache do autocomplete**: a lista de empresas é guardada por 5 min e a de DIDs livres por 30 s (e é limpa depois de cada `/configurar`), porque o Discord consulta a cada tecla. A escolha é sempre conferida de novo no banco antes de gravar (empresa ativa, DID livre, conta SIP da empresa, sob `FOR UPDATE`), então uma lista velha só confunde quem escolhe e nunca grava errado. As contas SIP da empresa e o `/numero` consultam o banco a cada vez. Um DID inativado por fora do bot pode levar até 30 s para voltar à lista.
+- **Botões**: ao confirmar, o card volta com todos os botões desabilitados e o clicado mostra o andamento (`Configurando...`, `Inativando...`, `Ativando...`), até a gravação e a regeneração do Asterisk terminarem. Isso impede o clique duplo e mostra que o bot está trabalhando.
 - O card do resultado mostra empresa (usuário e nome) e o **dist**, e tem o botão **Copiar dados** para a conta SIP, seja ela nova ou já existente. A senha não aparece no canal nem no log: sai só na resposta efêmera de quem clicou, lida do Magnus na hora do clique (o grant de `SELECT` em `pkg_sip` já cobre).
 
 Também há uma API local, só em `127.0.0.1`:
@@ -255,42 +263,88 @@ curl -H "Authorization: Bearer $API_TOKEN" "http://127.0.0.1:3100/numero/5511333
 
 ### Primeira vez
 
-1. No Mac, envie o código (troque `SERVIDOR` pelo IP ou host da VPS):
+Tudo como **root** na VPS. Siga na ordem.
+
+**1. Código** (por `git clone`, porque o `deploy/update.sh` usa `git pull`):
 
 ```bash
-rsync -av --exclude node_modules --exclude .git ./ root@SERVIDOR:/opt/magnus-portabilidades/
+apt-get update && apt-get install -y git curl unzip tcpdump
+git clone https://github.com/rafaelRizzo/magnus-portabilidades.git /opt/magnus-portabilidades
 ```
 
-2. Na VPS, instale o bun:
+**2. Bun e dependências:**
 
 ```bash
-apt-get update && apt-get install -y curl unzip
 curl -fsSL https://bun.sh/install | bash
 install -m755 /root/.bun/bin/bun /usr/local/bin/bun
+cd /opt/magnus-portabilidades && bun install --production
 ```
 
-3. Instale as dependências e configure o `.env`:
+**3. Usuário do serviço:**
 
 ```bash
-cd /opt/magnus-portabilidades
-bun install --production
-cp .env.example .env && nano .env
-chown root:root .env && chmod 600 .env
 useradd --system --no-create-home --shell /usr/sbin/nologin portab
 ```
 
-4. Teste em primeiro plano (veja "Rodar manualmente") e pare com Ctrl+C.
+**4. MySQL:** crie o usuário `portab` com todos os grants (bloco em *Usuário do Magnus*, acima) e guarde a senha.
 
-5. Instale e inicie o serviço:
+**5. `.env`:**
+
+```bash
+cd /opt/magnus-portabilidades
+cp .env.example .env && nano .env
+```
+
+Preencha `SERVER_IP`, `API_TOKEN` (`openssl rand -hex 32`), `DISCORD_TOKEN`, `DISCORD_GUILD_ID`, `MAGNUS_DB_URL` (`mysql://portab:SENHA@127.0.0.1:3306/mbilling`) e `MAGNUS_APPLY_DIR=/var/lib/magnus-apply`. As demais são opcionais (tabela em *Configuração*).
+
+**6. Permissões do repositório.** O script que regenera o Asterisk roda como root, então o repositório precisa ser do root e sem escrita para grupo ou outros (o script **recusa rodar** se não for):
+
+```bash
+chown -R root:root /opt/magnus-portabilidades
+chmod -R go-w /opt/magnus-portabilidades
+chmod 600 /opt/magnus-portabilidades/.env
+chmod 755 /opt/magnus-portabilidades/deploy/*.sh
+```
+
+Os arquivos precisam continuar legíveis para o `portab`, que roda o bot. O `.env` é lido pelo systemd como root.
+
+**7. Regeneração do Asterisk** (unit separada, como root; explicação em *Regeneração do Asterisk*):
+
+```bash
+cd /opt/magnus-portabilidades
+cp deploy/magnus-apply.path deploy/magnus-apply.service /etc/systemd/system/
+cp deploy/magnus-apply.tmpfiles.conf /etc/tmpfiles.d/magnus-apply.conf
+systemd-tmpfiles --create /etc/tmpfiles.d/magnus-apply.conf
+```
+
+**8. Serviço do bot:**
 
 ```bash
 cp deploy/magnus-portabilidades.service /etc/systemd/system/
 systemctl daemon-reload
+systemctl enable --now magnus-apply.path
 systemctl enable --now magnus-portabilidades
 journalctl -u magnus-portabilidades -f
 ```
 
-O serviço roda como o usuário `portab`, sem root: a captura raw vem das capabilities `CAP_NET_RAW` e `CAP_NET_ADMIN`, e o `asterisk -rx` usa o socket do Asterisk pelo grupo `asterisk` (confira com `ls -l /var/run/asterisk/asterisk.ctl` que o grupo tem acesso). O `.env` fica `root:root 600`, pois o systemd o lê como root. Na subida ele lê `sip show peers`: se esse comando falhar, o serviço encerra e o systemd tenta de novo.
+Se preferir testar em primeiro plano antes do `enable`, veja *Rodar manualmente*.
+
+O serviço roda como `portab`, sem root: a captura raw vem das capabilities `CAP_NET_RAW` e `CAP_NET_ADMIN`, e o `asterisk -rx` usa o socket do Asterisk pelo grupo `asterisk` (confira com `ls -l /var/run/asterisk/asterisk.ctl` que o grupo tem acesso). O `.env` fica `root:root 600`, pois o systemd o lê como root. Na subida ele lê `sip show peers`: se esse comando falhar, o serviço encerra e o systemd tenta de novo.
+
+**9. Conferir que subiu certo:**
+
+```bash
+systemctl is-active magnus-portabilidades magnus-apply.path     # active e active
+journalctl -u magnus-portabilidades -n 20 --no-pager             # sem erro de grant ou de .env
+ls -ld /var/lib/magnus-apply/requests /var/lib/magnus-apply/results
+# requests: dono portab, modo 700 | results: dono root, modo 755
+
+# teste da regeneração, simulando o bot (sem passar pelo Discord)
+runuser -u portab -- touch /var/lib/magnus-apply/requests/0123456789abcdef.did
+sleep 4; cat /var/lib/magnus-apply/results/0123456789abcdef.did   # deve mostrar: ok
+```
+
+Depois, no Discord, faça um `/numero` e um `/configurar` de um DID de teste, e confira `asterisk -rx "sip show peer <conta>"`.
 
 ### Regeneração do Asterisk
 
@@ -301,23 +355,34 @@ O bot roda sem privilégio e **não escreve em `/etc/asterisk`**. Quem regenera 
 3. o script lê só o **nome** do arquivo (nunca o conteúdo, e não segue link), roda `deploy/regenerate-asterisk.sh sip|did` (as funções `generateSipPeers` e `writeDidContext` do Magnus, via `cron.php`) e grava o resultado em `/var/lib/magnus-apply/results/`, que é do root e o bot só lê;
 4. o bot lê a resposta e mostra no card (`Asterisk: recarregado`, ou o aviso de falha). Sem resposta em 90 s vira falha, e o que foi gravado no banco fica.
 
-Instalação (o `deploy/update.sh` já faz tudo isto quando as units mudam):
+A instalação está nos passos 7 e 8 de *Primeira vez*. O `deploy/update.sh` reinstala as units sozinho quando elas mudam.
 
-```bash
-cp deploy/magnus-apply.path deploy/magnus-apply.service /etc/systemd/system/
-cp deploy/magnus-apply.tmpfiles.conf /etc/tmpfiles.d/magnus-apply.conf
-systemd-tmpfiles --create /etc/tmpfiles.d/magnus-apply.conf
-systemctl daemon-reload
-systemctl enable --now magnus-apply.path
-chmod 755 deploy/apply-requests.sh deploy/regenerate-asterisk.sh
-echo 'MAGNUS_APPLY_DIR=/var/lib/magnus-apply' >> .env && systemctl restart magnus-portabilidades
-```
+Travas: o script do root **recusa rodar** se `regenerate-asterisk.sh` ou a pasta `deploy/` não for do root ou aceitar escrita de grupo/outros, e nesse caso devolve o erro ao bot em vez de deixar o pedido parado. O bot só escreve em `requests/` e só lê `results/`. Teste à mão, como root: `sh deploy/regenerate-asterisk.sh did` e `sh deploy/regenerate-asterisk.sh sip`. Para acompanhar: `journalctl -u magnus-apply -f`.
 
-Travas: o script do root **recusa rodar** se `regenerate-asterisk.sh` ou a pasta `deploy/` não for do root ou aceitar escrita de grupo/outros (mantenha o repositório `root:root`, sem escrita para o `portab`), e nesse caso devolve o erro ao bot em vez de deixar o pedido parado. Teste à mão, como root: `sh deploy/regenerate-asterisk.sh did` e `sh deploy/regenerate-asterisk.sh sip`. Para acompanhar: `journalctl -u magnus-apply -f`.
+#### Se o card mostrar "reload falhou"
+
+O motivo está no log do bot, `journalctl -u magnus-portabilidades -n 100 --no-pager | grep "Asterisk não recarregou"`, e no do root, `journalctl -u magnus-apply -n 30 --no-pager`.
+
+| Mensagem | Causa e correção |
+|---|---|
+| `sem resposta do magnus-apply` | `magnus-apply.path` parado ou não instalado. `systemctl enable --now magnus-apply.path` |
+| `não consegui criar o pedido ... EACCES/EROFS/ENOENT` | Pasta inexistente ou unit do bot antiga. `systemd-tmpfiles --create /etc/tmpfiles.d/magnus-apply.conf`, reinstale `magnus-portabilidades.service` e `systemctl daemon-reload && systemctl restart magnus-portabilidades` |
+| `recusado: o script do gerador ou a pasta dele não é do root...` | Dono ou modo do repositório. `chown -R root:root /opt/magnus-portabilidades && chmod -R go-w /opt/magnus-portabilidades` |
+| `erro 255: PHP Fatal ...` | O Magnus falhou ao carregar. Rode `sh deploy/regenerate-asterisk.sh did` à mão e leia o erro |
+| `erro 127` ou `php: not found` | `php` fora do `PATH`. Confira `which php` |
+| cita `regenerate-asterisk.sh saiu com código` | O bot está com código antigo: `git pull` e `systemctl restart magnus-portabilidades` |
 
 ### Atualizar
 
-Atalho, na VPS: `deploy/update.sh` faz o `git pull`, copia o `.service` e reinicia. Manual:
+Na VPS, como root:
+
+```bash
+cd /opt/magnus-portabilidades && deploy/update.sh
+```
+
+Ele faz o `git pull`, reinstala as dependências se mudaram, reinstala as units do bot e do `magnus-apply` se mudaram, acerta as permissões dos scripts e reinicia o bot. Se já está na última versão e o serviço está ativo, não faz nada. Se o `git pull` falhar por alteração local, não force: veja `git status`.
+
+Manual, se preferir:
 
 ```bash
 cd /opt/magnus-portabilidades && git pull --ff-only
@@ -325,7 +390,7 @@ bun install --production   # só se o package.json mudou
 systemctl restart magnus-portabilidades
 ```
 
-Se o `.service` mudou, copie para `/etc/systemd/system/` e rode `systemctl daemon-reload` antes do restart.
+Se uma unit mudou, copie para `/etc/systemd/system/` e rode `systemctl daemon-reload` antes do restart. Depois de mudar o `.env`, reinicie o bot. Rode sempre como root, para o repositório continuar `root:root`.
 
 ### Operar o serviço
 
@@ -379,9 +444,13 @@ src/
   buffer.ts     janela em memória e espera por INVITE novo
   magnus.ts     cliente e destino no MySQL do Magnus
   format.ts     texto e cor da resposta
-  bot.ts        comando /numero
+  bot.ts        comandos /numero, /inativar, /ativar e /configurar
+  configure.ts  validação e consultas do /configurar
+  provision.ts  escrita do /configurar no MySQL do Magnus
+  inactivate.ts escrita do /inativar e do /ativar
+  asterisk.ts   pedido de regeneração dos .conf do Asterisk
   server.ts     API HTTP local
-deploy/         unit do systemd
+deploy/         units do systemd, update.sh e a regeneração do Asterisk
 docs/adr/       decisões de arquitetura
 CONTEXT.md      glossário do domínio
 ```

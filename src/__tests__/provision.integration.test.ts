@@ -26,7 +26,8 @@ const SCHEMA = [
 
 describe.skipIf(!url)("configurar no MySQL real", () => {
     const admin = new SQL(url as string)
-    const provisioner = createProvisioner(url as string)
+    // Sem cache aqui: os testes mexem no banco entre uma consulta e outra
+    const provisioner = createProvisioner(url as string, { didCacheMs: 0 })
 
     beforeEach(async () => {
         // Trava de segurança: nunca recria tabelas em um banco que não seja o de teste
@@ -408,5 +409,39 @@ describe.skipIf(!url)("configurar no MySQL real", () => {
                 "551100000002",
             ),
         ).rejects.toThrow("mudou")
+    })
+
+    test("autocomplete de empresas usa cache, mas a validação lê sempre do banco", async () => {
+        const companies = createCompanies(url as string, { cacheMs: 60_000 })
+        expect(
+            (await companies.suggest("outro")).map((c) => c.username),
+        ).toEqual(["outro"])
+        await admin`UPDATE pkg_user SET active = 0 WHERE id = 2`
+        // A lista ainda mostra a empresa (cache), mas escolher e enviar já recusa
+        expect(
+            (await companies.suggest("OUTRO ")).map((c) => c.username),
+        ).toEqual(["outro"])
+        expect(await companies.search("outro")).toEqual([])
+        expect(await companies.byId(2)).toBeNull()
+    })
+
+    test("lista de DIDs livres usa cache e é limpa depois de configurar", async () => {
+        const cached = createProvisioner(url as string, { didCacheMs: 60_000 })
+        await admin`INSERT INTO pkg_did (did, id_user, reserved) VALUES ('551133330001', NULL, 0), ('551133330002', NULL, 0)`
+        expect(await cached.freeDids("", 24)).toEqual([
+            "551133330001",
+            "551133330002",
+        ])
+        await admin`UPDATE pkg_did SET reserved = 1 WHERE did = '551133330002'`
+        // Mudança por fora do bot: a lista ainda é a de antes
+        expect(await cached.freeDids("", 24)).toEqual([
+            "551133330001",
+            "551133330002",
+        ])
+        // Configurar um DID pelo bot limpa o cache
+        const preview = await cached.preview("551133330001")
+        if (preview.kind !== "ready") throw new Error(preview.kind)
+        await cached.run(preview.target, 1, { kind: "sip" }, "551133330001")
+        expect(await cached.freeDids("", 24)).toEqual([])
     })
 })
