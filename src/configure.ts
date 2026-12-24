@@ -28,8 +28,7 @@ export const MAX_CHOICES = 24
 export const MAX_SIP_CHOICES = 22
 
 export type CompanyChoice =
-    | { kind: "existing"; id: number }
-    | { kind: "text"; text: string }
+    { kind: "existing"; id: number } | { kind: "text"; text: string }
 
 // sip: conta com o nome do DID (usa se existir, senão cria). account: conta existente da empresa, escolhida na lista.
 export type Destination =

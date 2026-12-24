@@ -37,6 +37,13 @@ describe("describeInvite", () => {
         expect(text).toContain("**Destino:** SIP/ramal100")
     })
 
+    test("mostra o regenerado só quando a ligação chegou por outro número", () => {
+        expect(describeInvite(event, [], null)).not.toContain("Regenerado")
+        expect(
+            describeInvite({ ...event, key: "558000000001" }, [], null),
+        ).toContain("**Regenerado:** 1133334444 → 558000000001")
+    })
+
     test("avisa DID sem destino e desativado", () => {
         const text = describeInvite(event, undefined, {
             did: "1133334444",

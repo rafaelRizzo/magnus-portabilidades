@@ -3,14 +3,16 @@ import { describe, expect, test } from "bun:test"
 import { createInviteBuffer } from "../buffer"
 import { createIngest } from "../ingest"
 import { numberKey } from "../number"
+import { tcpdumpPacket } from "./packet"
 
-const packet = (
-    srcIp: string,
-    called: string,
-) => `09:36:40.081223 eth0  In  IP ${srcIp}.5060 > 203.0.113.10.5060: SIP: INVITE sip:${called}@203.0.113.10:5060 SIP/2.0
+const packet = (srcIp: string, called: string) =>
+    tcpdumpPacket(
+        srcIp,
+        `INVITE sip:${called}@203.0.113.10:5060 SIP/2.0
 From: "11999990001" <sip:11999990001@${srcIp}>;tag=x
 Call-ID: id-${srcIp}
-`
+`,
+    )
 
 const run = (text: string) => {
     const buffer = createInviteBuffer()
@@ -63,5 +65,25 @@ describe("createIngest", () => {
         for (const line of packet("192.0.2.77", "1133334444").split("\n"))
             feed(line)
         expect(seen).toEqual(["192.0.2.77"])
+    })
+
+    test("ligação no regenerado vale para ele e para o 0800, inclusive na releitura e na espera", async () => {
+        const known = new Set<string>()
+        const buffer = createInviteBuffer()
+        const feed = createIngest(buffer, known, undefined, undefined, {
+            target: (key) =>
+                key === "551133334444" ? "558000000001" : undefined,
+        })
+        const waiting = buffer.wait("558000000001", 1000)
+        for (const line of packet("192.0.2.77", "1133334444").split("\n"))
+            feed(line)
+        expect(buffer.find("558000000001")).toBeNull()
+        known.add("192.0.2.77")
+        feed.recheck()
+        expect(await waiting).toMatchObject({
+            key: "558000000001",
+            called: "1133334444",
+        })
+        expect(buffer.find("551133334444")?.key).toBe("551133334444")
     })
 })

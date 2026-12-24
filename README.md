@@ -63,7 +63,7 @@ flowchart LR
 
 1. O **coletor** roda `tcpdump` só para INVITEs UDP que chegam ao servidor e extrai número chamado, quem ligou, IP de origem e `Call-ID`. Lê os headers na forma longa (`From`, `Call-ID`) e na compacta (`f`, `i`), que algumas operadoras usam.
 2. Só contam INVITEs vindos de **IP de operadora**. A lista vem do `asterisk -rx "sip show peers"` e é relida a cada 60 segundos, então um trunk novo ou com IP novo entra sozinho. Trunk cadastrado por **domínio** (ex: `voz.exemplo.com.br`) tem o host lido de `pkg_trunk.host` no Magnus e resolvido por DNS, pois o INVITE pode vir de um IP que o `sip show peers` não mostra.
-3. O número é comparado por **55 + DDD + últimos 8 dígitos**. Qualquer formato de entrada vale (com ou sem `55`, `+`, `0` inicial e 9º dígito) e a forma comparada sempre sai com `55`.
+3. O número é comparado por **55 + DDD + últimos 8 dígitos**. Qualquer formato de entrada vale (com ou sem `55`, `+`, `0` inicial e 9º dígito) e a forma comparada sempre sai com `55`. Se um celular e um fixo do Magnus casarem com a mesma forma, o bot lista os dois e não mostra cliente nem senha. **Regenerado** (0800 que a operadora entrega em um número geográfico) também é reconhecido: o bot lê as linhas `exten => 1133334444,1,Goto(billing,558000000001,1)` do dialplan a cada 60 segundos, e a ligação vale para os dois números. Linha nova só vale para ligações feitas depois da releitura.
 4. Os INVITEs ficam num **buffer em memória** por 30 minutos. Sem banco e sem Redis.
 5. `/numero` olha o buffer. Se não achar nada, **espera até 2 minutos** por uma ligação nova e edita a mesma mensagem.
 6. Com `MAGNUS_DB_URL`, a resposta ganha **cliente**, **dist** (`pkg_user.dist`), **status** do cliente (`pkg_user.active`) e **destino** lidos do MySQL do Magnus (a consulta só lê; só o `/inativar` e o `/ativar` escrevem, veja abaixo).
@@ -150,6 +150,7 @@ Copie `.env.example` para `.env` e preencha:
 | `ALLOWED_CHANNEL_ID` | não | Se preenchido, o comando só funciona nesse canal |
 | `MAGNUS_DB_URL` | não | `mysql://usuario:senha@127.0.0.1:3306/mbilling`, ativa cliente e destino e os comandos `/configurar`, `/inativar` e `/ativar` |
 | `MAGNUS_APPLY_DIR` | não | `/var/lib/magnus-apply`: pasta de pedidos da unit que regenera os `.conf` do Asterisk (veja *Regeneração do Asterisk*). Sem ela, o `/configurar` e o `/inativar` gravam no banco mas o Asterisk só enxerga depois que alguém salva algo pela tela do Magnus |
+| `REGENERATED_CONF` | não | Arquivo do Asterisk com o de-para dos regenerados, padrão `/etc/asterisk/extensions_magnus.conf`. O usuário `portab` precisa conseguir ler. O log mostra `Regenerados: N lidos` ou o motivo da falha |
 | `DISABLE_CAPTURE` | não | `1` desliga `asterisk` e `tcpdump`. Só para testar o bot na máquina local (o `/numero` não vê INVITEs) |
 
 ### Discord

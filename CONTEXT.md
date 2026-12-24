@@ -8,6 +8,10 @@ Ferramenta interna que responde, para um número em portabilidade, se a operador
 O número que o chamador discou, reduzido a 55, DDD e últimos 8 dígitos para comparação. Qualquer formato de entrada vale (com ou sem 55, +, 0 inicial e 9º dígito) e a forma comparada sempre tem 55.
 _Avoid_: destino
 
+**Regenerado**:
+Número geográfico em que a operadora entrega as ligações de um 0800. O dialplan o converte no 0800, então um INVITE para ele também prova que o 0800 está conosco.
+_Avoid_: espelho, número virtual
+
 **INVITE**:
 Pedido de ligação que chega à plataforma para um número chamado, mesmo que a plataforma o recuse por o número não estar cadastrado.
 _Avoid_: chamada, ligação completada

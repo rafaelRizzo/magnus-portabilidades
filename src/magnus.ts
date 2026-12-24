@@ -19,7 +19,26 @@ export type DidInfo = {
     sipAccounts: SipAccount[]
 }
 
-// null = DID não cadastrado no Magnus. Erro de banco propaga e quem chama trata.
+// A chave perde o 9º dígito: um celular e um fixo podem casar. Escolher um deles mostraria o cliente e a senha SIP errados.
+export class AmbiguousDidError extends Error {}
+
+export const pickDid = <T extends { did: unknown }>(
+    rows: T[],
+    key: string,
+): T | null => {
+    const matches = rows.filter((r) => numberKey(String(r.did)) === key)
+    if (matches.length > 1) {
+        const dids = matches
+            .slice(0, 10)
+            .map((r) => String(r.did).replace(/\D/g, ""))
+        throw new AmbiguousDidError(
+            `mais de um DID casa com esse número (${dids.join(", ")}). Confira no Magnus.`,
+        )
+    }
+    return matches[0] ?? null
+}
+
+// null = DID não cadastrado no Magnus. Mais de um casando lança AmbiguousDidError. Erro de banco propaga e quem chama trata.
 export type MagnusLookup = (key: string) => Promise<DidInfo | null>
 
 export type DestinationRow = {
@@ -121,9 +140,7 @@ export const createMagnus = (url: string): MagnusLookup => {
             FROM pkg_did d
             LEFT JOIN pkg_user u ON u.id = d.id_user
             WHERE d.did LIKE ${`%${key.slice(-8)}`}`
-        const row = rows.find(
-            (r: { did: string }) => numberKey(String(r.did)) === key,
-        )
+        const row = pickDid<(typeof rows)[number]>(rows, key)
         if (!row) return null
 
         const destinations: DestinationRow[] = await sql`
