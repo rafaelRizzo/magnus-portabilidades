@@ -6,6 +6,7 @@ import {
     type DestinationRow,
     describeDestination,
     describeOwner,
+    sipNamesInContext,
 } from "./magnus"
 import { numberKey } from "./number"
 
@@ -72,17 +73,6 @@ export const cleanReason = (raw: string) => {
     const reason = raw.replace(/\s+/g, " ").trim()
     return reason.length >= 3 && reason.length <= 200 ? reason : null
 }
-
-// Contas SIP citadas no dialplan do destino Contexto: Dial(SIP/<conta>/...). É como o /configurar grava o destino de conta SIP.
-const DIAL_ARGS = /Dial\(([^)]*)\)/gi
-const SIP_PEER = /SIP\/([^/&,)\s]+)/gi
-export const sipNamesInContext = (context: string | null | undefined) => [
-    ...new Set(
-        [...(context ?? "").matchAll(DIAL_ARGS)].flatMap((dial) =>
-            [...(dial[1] ?? "").matchAll(SIP_PEER)].map((m) => m[1] as string),
-        ),
-    ),
-]
 
 const escapeLike = (text: string) => text.replace(/[\\%_]/g, "\\$&")
 

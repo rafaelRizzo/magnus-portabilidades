@@ -1,6 +1,7 @@
 // Consulta somente leitura no MySQL do Magnus: dono e destinos de um DID.
 // shortcut: busca o DID por sufixo (LIKE) e confere em JS, pois o Magnus guarda o número em formatos variados.
 import { SQL } from "bun"
+import type { Query } from "./inactivate"
 import { numberKey } from "./number"
 
 export type SipAccount = {
@@ -92,6 +93,15 @@ export const describeDestination = (row: DestinationRow) => {
     }
 }
 
+type DidRow = OwnerRow & {
+    id: number
+    did: string
+    activated: number
+    id_user: number | null
+    dist: string | null
+    active: number | null
+}
+
 type OwnerRow = {
     username: string | null
     firstname: string | null
@@ -108,6 +118,17 @@ export const describeOwner = (row: OwnerRow) => {
     const name = person || row.company_name
     return name ? `${row.username} (${name})` : row.username
 }
+
+// Contas SIP citadas no dialplan do destino Contexto: Dial(SIP/<conta>/...). É como o /configurar grava o destino de conta SIP.
+const DIAL_ARGS = /Dial\(([^)]*)\)/gi
+const SIP_PEER = /SIP\/([^/&,)\s]+)/gi
+export const sipNamesInContext = (context: string | null | undefined) => [
+    ...new Set(
+        [...(context ?? "").matchAll(DIAL_ARGS)].flatMap((dial) =>
+            [...(dial[1] ?? "").matchAll(SIP_PEER)].map((m) => m[1] as string),
+        ),
+    ),
+]
 
 const isSipAccount = (row: DestinationRow) =>
     Number(row.voip_call) === 1 && !!row.defaultuser
@@ -131,24 +152,50 @@ export const describeUserStatus = (
 ) =>
     active == null ? null : (USER_STATUS[Number(active)] ?? `status ${active}`)
 
-export const createMagnus = (url: string): MagnusLookup => {
-    const sql = new SQL(url)
+export const buildMagnus = (sql: Query): MagnusLookup => {
+    // Conta SIP do destino: direta (id_sip) ou citada no Dial do Contexto, esta só se for do dono do DID
+    const accountsOf = async (
+        destinations: DestinationRow[],
+        ownerId: unknown,
+    ) => {
+        const accounts = new Map<string, SipAccount>()
+        const add = (row: DestinationRow) => {
+            const account = toSipAccount(row)
+            accounts.set(account.username, account)
+        }
+        for (const row of destinations) {
+            if (isSipAccount(row)) add(row)
+            if (Number(row.voip_call) !== 10 || ownerId == null) continue
+            for (const name of sipNamesInContext(row.context)) {
+                const [sip] = await sql`
+                    SELECT name, defaultuser, secret, callerid FROM pkg_sip
+                    WHERE name = ${name} AND id_user = ${ownerId} LIMIT 1`
+                if (sip)
+                    add({
+                        ...row,
+                        ...sip,
+                        defaultuser: String(sip.defaultuser || sip.name),
+                    })
+            }
+        }
+        return [...accounts.values()]
+    }
 
     return async (key) => {
-        const rows = await sql`
-            SELECT d.id, d.did, d.activated, u.username, u.firstname, u.lastname, u.company_name, u.dist, u.active
+        const rows = (await sql`
+            SELECT d.id, d.did, d.activated, d.id_user, u.username, u.firstname, u.lastname, u.company_name, u.dist, u.active
             FROM pkg_did d
             LEFT JOIN pkg_user u ON u.id = d.id_user
-            WHERE d.did LIKE ${`%${key.slice(-8)}`}`
-        const row = pickDid<(typeof rows)[number]>(rows, key)
+            WHERE d.did LIKE ${`%${key.slice(-8)}`}`) as unknown as DidRow[]
+        const row = pickDid(rows, key)
         if (!row) return null
 
-        const destinations: DestinationRow[] = await sql`
+        const destinations = (await sql`
             SELECT dd.voip_call, dd.destination, dd.context, dd.id_sip, dd.id_ivr, dd.id_queue, s.name AS sip_name, s.defaultuser, s.secret, s.callerid
             FROM pkg_did_destination dd
             LEFT JOIN pkg_sip s ON s.id = dd.id_sip
             WHERE dd.id_did = ${row.id} AND dd.activated = 1
-            ORDER BY dd.priority`
+            ORDER BY dd.priority`) as unknown as DestinationRow[]
 
         return {
             did: String(row.did),
@@ -157,10 +204,13 @@ export const createMagnus = (url: string): MagnusLookup => {
             dist: row.dist?.trim() || null,
             userStatus: describeUserStatus(row.active),
             destinations: destinations.map(describeDestination).filter(Boolean),
-            sipAccounts: destinations.filter(isSipAccount).map(toSipAccount),
+            sipAccounts: await accountsOf(destinations, row.id_user),
         }
     }
 }
+
+export const createMagnus = (url: string) =>
+    buildMagnus(new SQL(url) as unknown as Query)
 
 // Hosts dos trunks cadastrados no Magnus (pkg_trunk.host) que são domínio, não IP: o Asterisk resolve só um A deles.
 // shortcut: assume a coluna pkg_trunk.host do Magnus 7, confirmar no banco se a consulta vier vazia.

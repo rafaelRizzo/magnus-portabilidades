@@ -8,9 +8,9 @@ import {
     parseDidInput,
     type Query,
     sipMatchesDid,
-    sipNamesInContext,
     type Target,
 } from "../inactivate"
+import { sipNamesInContext } from "../magnus"
 
 type Row = Record<string, unknown>
 type Answer = (sql: string, values: unknown[]) => Row[] | number

@@ -70,7 +70,7 @@ flowchart LR
 
 ### Login da conta SIP
 
-Quando o destino é uma Conta SIP (`voip_call` 1), a resposta mostra o usuário (`pkg_sip.defaultuser`) e o botão *Copiar dados*. **A senha nunca aparece no canal**: ao clicar, o bot responde só para quem clicou (mensagem efêmera) com um bloco pronto para copiar:
+Quando o destino é uma Conta SIP (`voip_call` 1), ou um Contexto (`voip_call` 10) com `Dial(SIP/conta/...)` de uma conta do mesmo cliente do DID, a resposta mostra o usuário (`pkg_sip.defaultuser`) e o botão *Copiar dados*. **A senha nunca aparece no canal**: ao clicar, o bot responde só para quem clicou (mensagem efêmera) com um bloco pronto para copiar:
 
 ```
 Dados da linha: 551133334444
