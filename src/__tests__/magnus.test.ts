@@ -1,11 +1,28 @@
 // Testes da leitura do destino com linhas reais de pkg_did_destination (dados fictícios).
 import { describe, expect, test } from "bun:test"
 import {
+    AmbiguousDidError,
     describeDestination,
     describeOwner,
     describeUserStatus,
+    pickDid,
     toSipAccount,
 } from "../magnus"
+
+describe("pickDid", () => {
+    const key = "551133334444"
+
+    test("devolve o único DID que casa, ou null", () => {
+        const rows = [{ did: "552133334444" }, { did: "551133334444" }]
+        expect(pickDid(rows, key)?.did).toBe("551133334444")
+        expect(pickDid([], key)).toBeNull()
+    })
+
+    test("celular e fixo com a mesma chave: recusa em vez de escolher", () => {
+        const rows = [{ did: "5511933334444" }, { did: "551133334444" }]
+        expect(() => pickDid(rows, key)).toThrow(AmbiguousDidError)
+    })
+})
 
 describe("describeOwner", () => {
     const base = { username: "10001", company_name: null }

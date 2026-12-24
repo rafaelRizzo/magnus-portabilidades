@@ -11,6 +11,7 @@ import { createIngest } from "./ingest"
 import { createMagnus, createTrunkHosts } from "./magnus"
 import { createProvisioner } from "./provision"
 import { createRefresher } from "./refresher"
+import { createRegenerated } from "./regenerated"
 import { buildServer } from "./server"
 import { startCapture } from "./tcpdump"
 
@@ -26,10 +27,14 @@ const carriers = createCarriers(
     undefined,
     env.MAGNUS_DB_URL ? createTrunkHosts(env.MAGNUS_DB_URL) : undefined,
 )
-if (!env.DISABLE_CAPTURE) await carriers.refresh()
+const regenerated = createRegenerated(env.REGENERATED_CONF)
+const refreshAll = async () => {
+    await Promise.all([carriers.refresh(), regenerated.refresh()])
+}
+if (!env.DISABLE_CAPTURE) await refreshAll()
 // ingest e refresher se referenciam: o recheck só roda depois da releitura, quando ingest já existe
 const refresher = createRefresher({
-    refresh: () => carriers.refresh(),
+    refresh: refreshAll,
     onDone: () => ingest.recheck(),
 })
 const ingest = createIngest(
@@ -37,6 +42,7 @@ const ingest = createIngest(
     carriers,
     (ip) => refresher.notifyUnknown(ip),
     env.DEBUG_INVITES ? (line) => console.log(line) : undefined,
+    regenerated,
 )
 if (env.DISABLE_CAPTURE) {
     console.warn(

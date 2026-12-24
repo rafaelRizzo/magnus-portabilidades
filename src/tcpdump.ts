@@ -21,7 +21,7 @@ export const startCapture = (
     // udp[8:4] = "INVI": descarta REGISTER e OPTIONS ainda no kernel, que são a maior parte do tráfego
     const filter = `udp dst port 5060 and dst host ${serverIp} and udp[8:4] = 0x494e5649`
     const proc = Bun.spawn(
-        ["tcpdump", "-n", "-A", "-s0", "-l", "-i", "any", filter],
+        ["tcpdump", "-n", "-x", "-s0", "-l", "-i", "any", filter],
         {
             stdout: "pipe",
             stderr: "inherit",

@@ -3,6 +3,7 @@ import type { InviteEvent } from "./buffer"
 import type { Destination } from "./configure"
 import { erasableSips, type Target } from "./inactivate"
 import type { DidInfo, SipAccount } from "./magnus"
+import { numberKey } from "./number"
 
 // Cores do embed em RGB (o Discord não aceita oklch): oklch(63.7% 0.237 25.331), (70.5% 0.213 47.604), (69.6% 0.17 162.48)
 const COLORS = { red: 0xfb2c36, orange: 0xff6900, green: 0x00bc7d }
@@ -43,6 +44,15 @@ export const describeInvite = (
             "Ligação",
             `${escapeMarkdown(event.from)} → ${escapeMarkdown(event.called)}`,
         ),
+        // Chegou por outro número: o dialplan converte o regenerado no 0800 consultado
+        ...(numberKey(event.called) !== event.key
+            ? [
+                  row(
+                      "Regenerado",
+                      `${escapeMarkdown(event.called)} → ${escapeMarkdown(event.key)}`,
+                  ),
+              ]
+            : []),
         row(
             "Tronco",
             `${trunks?.map((t) => escapeMarkdown(t)).join(", ") ?? "desconhecido"} (${escapeMarkdown(event.srcIp)})`,

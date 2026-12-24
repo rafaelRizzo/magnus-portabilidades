@@ -10,6 +10,11 @@ export const env = z
         // Só para testar o bot fora do servidor: não chama asterisk nem tcpdump
         DISABLE_CAPTURE: z.preprocess(empty, z.stringbool().default(false)),
         DEBUG_INVITES: z.preprocess(empty, z.stringbool().default(false)),
+        // De-para do número geográfico em que a operadora entrega para o 0800: linhas exten => X,1,Goto(billing,Y,1)
+        REGENERATED_CONF: z.preprocess(
+            empty,
+            z.string().default("/etc/asterisk/extensions_magnus.conf"),
+        ),
         API_TOKEN: z.string().min(16),
         API_PORT: z.coerce.number().int().default(3100),
         DISCORD_TOKEN: z.string().min(1),

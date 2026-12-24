@@ -13,13 +13,19 @@ export const createIngest = (
     carriers: { has(ip: string): boolean },
     onUnknownIp?: (ip: string) => void,
     debug?: (line: string) => void,
+    regenerated?: { target(key: string): string | undefined },
 ) => {
     // Map mantém ordem de inserção: o mais antigo fica na frente e sai primeiro
     const pending = new Map<string, { invite: ParsedInvite; at: number }>()
 
     const accept = (invite: ParsedInvite) => {
         const key = numberKey(invite.called)
-        if (key) buffer.add({ ...invite, key, at: Date.now() })
+        if (!key) return
+        const at = Date.now()
+        buffer.add({ ...invite, key, at })
+        // Regenerado: a ligação vale também para o 0800 que ele atende
+        const target = regenerated?.target(key)
+        if (target) buffer.add({ ...invite, key: target, at })
     }
 
     const feed = createInviteParser((invite) => {

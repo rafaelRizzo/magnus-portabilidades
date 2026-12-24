@@ -46,7 +46,7 @@ import {
     type Inactivator,
     parseDidInput,
 } from "./inactivate"
-import type { DidInfo, MagnusLookup } from "./magnus"
+import { AmbiguousDidError, type DidInfo, type MagnusLookup } from "./magnus"
 import { numberKey } from "./number"
 import { ProvisionError, type Provisioner } from "./provision"
 
@@ -112,8 +112,12 @@ export const startBot = async (config: BotConfig, buffer: InviteBuffer) => {
         try {
             did = config.magnus ? await config.magnus(event.key) : undefined
         } catch (error) {
-            console.error("Falha ao consultar o Magnus:", error)
-            note = "\n**Magnus:** consulta falhou, veja o log do serviço"
+            if (error instanceof AmbiguousDidError) {
+                note = `\n**Magnus:** ${error.message}`
+            } else {
+                console.error("Falha ao consultar o Magnus:", error)
+                note = "\n**Magnus:** consulta falhou, veja o log do serviço"
+            }
         }
         const container = new ContainerBuilder()
             .setAccentColor(inviteColor(did))
@@ -1058,8 +1062,12 @@ export const startBot = async (config: BotConfig, buffer: InviteBuffer) => {
                 else await handleNumero(interaction)
             } else if (interaction.isButton()) await handleLogin(interaction)
         } catch (error) {
-            console.error("Falha ao atender a interação:", error)
-            const content = "Erro interno ao consultar, tente de novo."
+            const ambiguous = error instanceof AmbiguousDidError
+            if (!ambiguous)
+                console.error("Falha ao atender a interação:", error)
+            const content = ambiguous
+                ? `Não mostrei os dados: ${error.message}`
+                : "Erro interno ao consultar, tente de novo."
             await (interaction.deferred || interaction.replied
                 ? interaction.editReply(status(content))
                 : interaction.reply({
