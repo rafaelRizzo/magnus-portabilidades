@@ -1,13 +1,68 @@
 // Testes da leitura do destino com linhas reais de pkg_did_destination (dados fictícios).
 import { describe, expect, test } from "bun:test"
+import type { Query } from "../inactivate"
 import {
     AmbiguousDidError,
+    buildMagnus,
     describeDestination,
     describeOwner,
     describeUserStatus,
     pickDid,
     toSipAccount,
 } from "../magnus"
+
+describe("buildMagnus", () => {
+    // Banco falso: responde pela tabela do FROM e só acha a conta SIP pelo nome e dono
+    const lookup = (context: string, ownerId: number | null = 42) => {
+        const db: Query = async (strings, ...values) => {
+            const sql = strings.join("?")
+            const rows = sql.includes("FROM pkg_did d")
+                ? [
+                      {
+                          id: 7,
+                          did: "551133334444",
+                          activated: 1,
+                          id_user: ownerId,
+                      },
+                  ]
+                : sql.includes("FROM pkg_did_destination")
+                  ? [{ voip_call: 10, destination: "", context }]
+                  : values[0] === "551133334444" && values[1] === 42
+                    ? [
+                          {
+                              name: "551133334444",
+                              defaultuser: "",
+                              secret: "senha-exemplo",
+                              callerid: "1133334444",
+                          },
+                      ]
+                    : []
+            return Object.assign(rows, { affectedRows: 0 })
+        }
+        return buildMagnus(db)("551133334444")
+    }
+    const dial = "exten => _X.,1,Dial(SIP/551133334444/${EXTEN})"
+
+    test("destino Contexto com Dial da conta traz o login, sem repetir", async () => {
+        const account = {
+            username: "551133334444",
+            secret: "senha-exemplo",
+            callerid: "1133334444",
+        }
+        expect((await lookup(dial))?.sipAccounts).toEqual([account])
+        expect((await lookup(`${dial}\n${dial}`))?.sipAccounts).toEqual([
+            account,
+        ])
+    })
+
+    test("conta de outro dono, DID sem dono ou Contexto sem Dial não trazem login", async () => {
+        expect((await lookup(dial, 99))?.sipAccounts).toEqual([])
+        expect((await lookup(dial, null))?.sipAccounts).toEqual([])
+        expect(
+            (await lookup("exten => _X.,1,Playback(x)"))?.sipAccounts,
+        ).toEqual([])
+    })
+})
 
 describe("pickDid", () => {
     const key = "551133334444"
